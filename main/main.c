@@ -34,8 +34,8 @@ static const char *TAG = "APP";
 #define APP_ENABLE_AHT20 1
 #define APP_ENABLE_DFPLAYER 0
 #define APP_ENABLE_SMOKE 0
-#define APP_ENABLE_SECURITY 0
-#define APP_ENABLE_MICROPHONE 0
+#define APP_ENABLE_SECURITY 1
+#define APP_ENABLE_MICROPHONE 1
 static void app_log_heap(const char *stage)
 {
     ESP_LOGI(TAG, "heap %s: free=%u min=%u largest=%u",

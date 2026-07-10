@@ -2,31 +2,33 @@
 
 #include <stdio.h>
 
-#include "dfplayer.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/timers.h"
+#include "freertos/task.h"
 #include "led.h"
 #include "ui_clock.h"
 
-#define APP_SECURITY_SAMPLE_MS 200
-#define APP_SECURITY_LED_BLINK_MS 250
-#define APP_SECURITY_CONFIRM_COUNT 3
-#define APP_SECURITY_CLEAR_COUNT 5
-#define APP_SECURITY_DFPLAYER_TRACK 3
+#define APP_SECURITY_SAMPLE_MS 100
+#define APP_SECURITY_CONFIRM_COUNT 2
+#define APP_SECURITY_CLEAR_COUNT 2
+#define APP_SECURITY_TASK_STACK 4096
+#define APP_SECURITY_MAGNET_PRESENT_LEVEL 0
 
 static const char *TAG = "APP_SECURITY";
-static TimerHandle_t s_security_timer;
-static TimerHandle_t s_led_timer;
+static TaskHandle_t s_security_task;
 static app_security_status_t s_status = {
     .armed = true,
-    .secure_level = -1,
+    .secure_level = APP_SECURITY_MAGNET_PRESENT_LEVEL,
     .current_level = -1,
 };
-static uint8_t s_breach_samples;
-static uint8_t s_secure_samples;
-static bool s_audio_played;
+static uint8_t s_absent_samples;
+static uint8_t s_present_samples;
+
+static bool app_security_magnet_present(void)
+{
+    return s_status.current_level == APP_SECURITY_MAGNET_PRESENT_LEVEL;
+}
 
 static void app_security_update_ui(void)
 {
@@ -37,98 +39,77 @@ static void app_security_update_ui(void)
     ui_clock_set_data(&data);
 }
 
-static void app_security_led_timer_cb(TimerHandle_t timer)
+static void app_security_set_breach(bool active)
 {
-    (void)timer;
+    if (s_status.breach_active == active) {
+        return;
+    }
 
-    if (s_status.breach_active) {
-        LED_TOGGLE();
+    s_status.breach_active = active;
+    if (active) {
+        s_status.breach_count++;
+        ESP_LOGW(TAG,
+                 "magnet absent: gpio=%d level=%d, LED on",
+                 APP_SECURITY_HALL_GPIO,
+                 s_status.current_level);
+    } else {
+        ESP_LOGI(TAG,
+                 "magnet present: gpio=%d level=%d, LED off",
+                 APP_SECURITY_HALL_GPIO,
+                 s_status.current_level);
+    }
+
+}
+
+static void app_security_apply_output(void)
+{
+    if (s_status.armed && s_status.breach_active) {
+        LED(0);
     } else {
         LED(1);
     }
 }
 
-static void app_security_enter_breach(void)
+static void app_security_sample_once(void)
 {
-    if (s_status.breach_active) {
-        return;
-    }
-
-    s_status.breach_active = true;
-    s_status.breach_count++;
-    s_audio_played = false;
-
-    if (s_led_timer != NULL) {
-        xTimerStart(s_led_timer, 0);
-    }
-
-    esp_err_t ret = dfplayer_play_track(APP_SECURITY_DFPLAYER_TRACK);
-    if (ret == ESP_OK) {
-        s_audio_played = true;
-    } else {
-        ESP_LOGW(TAG, "security alarm audio skipped: %s", esp_err_to_name(ret));
-    }
-
-    app_security_update_ui();
-    ESP_LOGW(TAG,
-             "security breach active: secure_level=%d current_level=%d",
-             s_status.secure_level,
-             s_status.current_level);
-}
-
-static void app_security_clear_breach(void)
-{
-    if (!s_status.breach_active) {
-        return;
-    }
-
-    s_status.breach_active = false;
-    s_breach_samples = 0;
-    s_secure_samples = 0;
-    LED(1);
-
-    if (s_led_timer != NULL) {
-        xTimerStop(s_led_timer, 0);
-    }
-
-    app_security_update_ui();
-    ESP_LOGI(TAG, "security breach cleared");
-}
-
-static void app_security_timer_cb(TimerHandle_t timer)
-{
-    (void)timer;
-
     s_status.current_level = gpio_get_level(APP_SECURITY_HALL_GPIO);
 
-    if (s_status.secure_level < 0) {
-        s_status.secure_level = s_status.current_level;
-        ESP_LOGI(TAG, "security secure level calibrated: %d", s_status.secure_level);
-        app_security_update_ui();
-        return;
-    }
-
     if (!s_status.armed) {
-        app_security_clear_breach();
+        s_absent_samples = 0;
+        s_present_samples = 0;
+        app_security_set_breach(false);
+        app_security_apply_output();
         return;
     }
 
-    if (s_status.current_level != s_status.secure_level) {
-        if (s_breach_samples < APP_SECURITY_CONFIRM_COUNT) {
-            s_breach_samples++;
+    if (app_security_magnet_present()) {
+        if (s_present_samples < APP_SECURITY_CLEAR_COUNT) {
+            s_present_samples++;
         }
-        s_secure_samples = 0;
+        s_absent_samples = 0;
     } else {
-        if (s_secure_samples < APP_SECURITY_CLEAR_COUNT) {
-            s_secure_samples++;
+        if (s_absent_samples < APP_SECURITY_CONFIRM_COUNT) {
+            s_absent_samples++;
         }
-        s_breach_samples = 0;
+        s_present_samples = 0;
     }
 
-    if (s_breach_samples >= APP_SECURITY_CONFIRM_COUNT) {
-        app_security_enter_breach();
-    } else if (s_secure_samples >= APP_SECURITY_CLEAR_COUNT) {
-        app_security_clear_breach();
+    if (s_absent_samples >= APP_SECURITY_CONFIRM_COUNT) {
+        app_security_set_breach(true);
+    } else if (s_present_samples >= APP_SECURITY_CLEAR_COUNT) {
+        app_security_set_breach(false);
+    }
+
+    app_security_apply_output();
+}
+
+static void app_security_task(void *arg)
+{
+    (void)arg;
+
+    while (1) {
+        app_security_sample_once();
+        vTaskDelay(pdMS_TO_TICKS(APP_SECURITY_SAMPLE_MS));
     }
 }
 
@@ -148,32 +129,29 @@ esp_err_t app_security_start(void)
     ESP_RETURN_ON_ERROR(gpio_config(&io_conf), TAG, "config hall gpio failed");
 
     led_init();
+    LED(1);
 
-    s_led_timer = xTimerCreate("security_led",
-                               pdMS_TO_TICKS(APP_SECURITY_LED_BLINK_MS),
-                               pdTRUE,
-                               NULL,
-                               app_security_led_timer_cb);
-    if (s_led_timer == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    s_security_timer = xTimerCreate("security",
-                                    pdMS_TO_TICKS(APP_SECURITY_SAMPLE_MS),
-                                    pdTRUE,
-                                    NULL,
-                                    app_security_timer_cb);
-    if (s_security_timer == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
+    s_status.secure_level = APP_SECURITY_MAGNET_PRESENT_LEVEL;
+    s_status.current_level = gpio_get_level(APP_SECURITY_HALL_GPIO);
     s_status.initialized = true;
-    xTimerStart(s_security_timer, 0);
-    app_security_update_ui();
 
+    if (xTaskCreate(app_security_task,
+                    "security",
+                    APP_SECURITY_TASK_STACK,
+                    NULL,
+                    tskIDLE_PRIORITY + 1,
+                    &s_security_task) != pdPASS) {
+        s_security_task = NULL;
+        s_status.initialized = false;
+        return ESP_ERR_NO_MEM;
+    }
+
+    app_security_update_ui();
     ESP_LOGI(TAG,
-             "DRV5032 security monitor started: gpio=%d armed=%d",
+             "hall security started: gpio=%d magnet_present_level=%d current=%d armed=%d",
              APP_SECURITY_HALL_GPIO,
+             APP_SECURITY_MAGNET_PRESENT_LEVEL,
+             s_status.current_level,
              s_status.armed);
     return ESP_OK;
 }
@@ -191,8 +169,11 @@ esp_err_t app_security_set_armed(bool armed)
 {
     s_status.armed = armed;
     if (!armed) {
-        app_security_clear_breach();
+        s_absent_samples = 0;
+        s_present_samples = 0;
+        app_security_set_breach(false);
     }
+    app_security_apply_output();
     app_security_update_ui();
     ESP_LOGI(TAG, "security armed=%d", armed);
     return ESP_OK;
@@ -200,13 +181,17 @@ esp_err_t app_security_set_armed(bool armed)
 
 esp_err_t app_security_calibrate_secure_level(void)
 {
-    s_status.secure_level = gpio_get_level(APP_SECURITY_HALL_GPIO);
-    s_status.current_level = s_status.secure_level;
-    s_breach_samples = 0;
-    s_secure_samples = 0;
-    app_security_clear_breach();
+    s_status.secure_level = APP_SECURITY_MAGNET_PRESENT_LEVEL;
+    s_status.current_level = gpio_get_level(APP_SECURITY_HALL_GPIO);
+    s_absent_samples = 0;
+    s_present_samples = 0;
+    app_security_set_breach(!app_security_magnet_present());
+    app_security_apply_output();
     app_security_update_ui();
-    ESP_LOGI(TAG, "security secure level recalibrated: %d", s_status.secure_level);
+    ESP_LOGI(TAG,
+             "security fixed magnet-present level=%d current=%d",
+             s_status.secure_level,
+             s_status.current_level);
     return ESP_OK;
 }
 
@@ -225,6 +210,7 @@ esp_err_t app_security_get_json(char *buffer, size_t buffer_size)
                            "\"breach_active\":%s,"
                            "\"secure_level\":%d,"
                            "\"current_level\":%d,"
+                           "\"magnet_present\":%s,"
                            "\"breach_count\":%lu"
                            "}",
                            s_status.initialized ? "true" : "false",
@@ -232,6 +218,7 @@ esp_err_t app_security_get_json(char *buffer, size_t buffer_size)
                            s_status.breach_active ? "true" : "false",
                            s_status.secure_level,
                            s_status.current_level,
+                           app_security_magnet_present() ? "true" : "false",
                            (unsigned long)s_status.breach_count);
 
     return (written < 0 || (size_t)written >= buffer_size) ? ESP_ERR_NO_MEM : ESP_OK;

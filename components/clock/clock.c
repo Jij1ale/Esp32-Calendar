@@ -29,12 +29,17 @@
 #define CLOCK_ALARM_ACCENT lv_color_hex(0xFFD447)
 
 typedef struct {
-    bool initialized;
     bool enabled;
-    bool active;
     uint8_t hour;
     uint8_t minute;
     char last_fire_key[32];
+} clock_alarm_entry_t;
+
+typedef struct {
+    bool initialized;
+    bool active;
+    uint8_t active_index;
+    clock_alarm_entry_t item[CLOCK_ALARM_MAX];
     TaskHandle_t task;
     bool task_stop;
     bool interaction_armed;
@@ -47,6 +52,53 @@ typedef struct {
 
 static clock_alarm_t g_alarm;
 
+static uint16_t clock_alarm_minutes_now(void);
+
+static clock_alarm_entry_t *clock_alarm_active_entry(void)
+{
+    if (g_alarm.active_index >= CLOCK_ALARM_MAX) {
+        return &g_alarm.item[0];
+    }
+
+    return &g_alarm.item[g_alarm.active_index];
+}
+
+static bool clock_alarm_find_next_entry(uint8_t *hour, uint8_t *minute, uint8_t *index)
+{
+    uint16_t now = clock_alarm_minutes_now();
+    uint16_t best_delta = 24U * 60U;
+    uint8_t best = CLOCK_ALARM_MAX;
+
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX; i++) {
+        const clock_alarm_entry_t *entry = &g_alarm.item[i];
+        if (!entry->enabled) {
+            continue;
+        }
+
+        uint16_t alarm_min = (uint16_t)entry->hour * 60U + entry->minute;
+        uint16_t delta = (alarm_min + 24U * 60U - now) % (24U * 60U);
+        if (best == CLOCK_ALARM_MAX || delta < best_delta) {
+            best = i;
+            best_delta = delta;
+        }
+    }
+
+    if (best == CLOCK_ALARM_MAX) {
+        return false;
+    }
+
+    if (hour != NULL) {
+        *hour = g_alarm.item[best].hour;
+    }
+    if (minute != NULL) {
+        *minute = g_alarm.item[best].minute;
+    }
+    if (index != NULL) {
+        *index = best;
+    }
+
+    return true;
+}
 static void clock_alarm_task(void *arg);
 static void clock_alarm_check(void);
 static void clock_alarm_blink(void);
@@ -121,7 +173,7 @@ static void clock_alarm_stop_alert(bool disable_alarm)
     g_alarm.active = false;
 
     if (disable_alarm) {
-        g_alarm.enabled = false;
+        clock_alarm_active_entry()->enabled = false;
     }
 }
 
@@ -274,18 +326,20 @@ static void clock_alarm_refresh_time_locked(void)
 
     char text[16];
     if (data.use_24h) {
-        snprintf(text, sizeof(text), "%02u:%02u", g_alarm.hour, g_alarm.minute);
+        const clock_alarm_entry_t *entry = clock_alarm_active_entry();
+        snprintf(text, sizeof(text), "%02u:%02u", entry->hour, entry->minute);
     } else {
-        uint8_t display_hour = g_alarm.hour % 12;
+        const clock_alarm_entry_t *entry = clock_alarm_active_entry();
+        uint8_t display_hour = entry->hour % 12;
         if (display_hour == 0) {
             display_hour = 12;
         }
         snprintf(text,
                  sizeof(text),
                  "%s %u:%02u",
-                 g_alarm.hour < 12 ? "AM" : "PM",
+                 entry->hour < 12 ? "AM" : "PM",
                  display_hour,
-                 g_alarm.minute);
+                 entry->minute);
     }
 
     lv_label_set_text(g_alarm.time_label, text);
@@ -293,27 +347,35 @@ static void clock_alarm_refresh_time_locked(void)
 
 static void clock_alarm_check(void)
 {
-
-    if (!g_alarm.enabled || g_alarm.active) {
+    if (g_alarm.active) {
         return;
     }
 
     ui_clock_data_t data;
     ui_clock_get_data(&data);
 
-    if (data.hour != g_alarm.hour || data.minute != g_alarm.minute) {
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX; i++) {
+        clock_alarm_entry_t *entry = &g_alarm.item[i];
+        if (!entry->enabled) {
+            continue;
+        }
+
+        if (data.hour != entry->hour || data.minute != entry->minute) {
+            continue;
+        }
+
+        char fire_key[32];
+        snprintf(fire_key, sizeof(fire_key), "%s %02u:%02u", data.date_text, data.hour, data.minute);
+
+        if (strcmp(fire_key, entry->last_fire_key) == 0) {
+            continue;
+        }
+
+        snprintf(entry->last_fire_key, sizeof(entry->last_fire_key), "%s", fire_key);
+        g_alarm.active_index = i;
+        clock_alarm_start_alert();
         return;
     }
-
-    char fire_key[32];
-    snprintf(fire_key, sizeof(fire_key), "%s %02u:%02u", data.date_text, data.hour, data.minute);
-
-    if (strcmp(fire_key, g_alarm.last_fire_key) == 0) {
-        return;
-    }
-
-    snprintf(g_alarm.last_fire_key, sizeof(g_alarm.last_fire_key), "%s", fire_key);
-    clock_alarm_start_alert();
 }
 
 static void clock_alarm_blink(void)
@@ -402,9 +464,16 @@ void clock_alarm_init(void)
 
     ui_clock_data_t data;
     ui_clock_get_data(&data);
-    g_alarm.hour = data.alarm_hour <= 23 ? data.alarm_hour : 7;
-    g_alarm.minute = data.alarm_minute <= 59 ? data.alarm_minute : 30;
-    g_alarm.enabled = data.alarm_enabled;
+    g_alarm.item[0].hour = data.alarm_hour <= 23 ? data.alarm_hour : 7;
+    g_alarm.item[0].minute = data.alarm_minute <= 59 ? data.alarm_minute : 30;
+    g_alarm.item[0].enabled = data.alarm_enabled;
+    g_alarm.active_index = 0;
+
+    for (uint8_t i = 1; i < CLOCK_ALARM_MAX; i++) {
+        g_alarm.item[i].hour = (uint8_t)((7U + i) % 24U);
+        g_alarm.item[i].minute = 30;
+        g_alarm.item[i].enabled = false;
+    }
 
     g_alarm.task_stop = false;
     if (xTaskCreate(clock_alarm_task,
@@ -433,8 +502,12 @@ void clock_alarm_deinit(void)
     memset(&g_alarm, 0, sizeof(g_alarm));
 }
 
-void clock_alarm_set(uint8_t hour, uint8_t minute, bool enabled)
+void clock_alarm_set_at(uint8_t index, uint8_t hour, uint8_t minute, bool enabled)
 {
+    if (index >= CLOCK_ALARM_MAX) {
+        return;
+    }
+
     if (hour > 23) {
         hour = 23;
     }
@@ -443,35 +516,67 @@ void clock_alarm_set(uint8_t hour, uint8_t minute, bool enabled)
         minute = 59;
     }
 
-    g_alarm.hour = hour;
-    g_alarm.minute = minute;
-    g_alarm.enabled = enabled;
-    g_alarm.last_fire_key[0] = '\0';
+    clock_alarm_entry_t *entry = &g_alarm.item[index];
+    entry->hour = hour;
+    entry->minute = minute;
+    entry->enabled = enabled;
+    entry->last_fire_key[0] = '\0';
 
-    if (!enabled) {
+    if (!enabled && g_alarm.active && g_alarm.active_index == index) {
         clock_alarm_stop_alert(false);
     }
 }
 
-void clock_alarm_get(uint8_t *hour, uint8_t *minute, bool *enabled)
+void clock_alarm_get_at(uint8_t index, uint8_t *hour, uint8_t *minute, bool *enabled)
 {
+    if (index >= CLOCK_ALARM_MAX) {
+        if (hour != NULL) {
+            *hour = 0;
+        }
+        if (minute != NULL) {
+            *minute = 0;
+        }
+        if (enabled != NULL) {
+            *enabled = false;
+        }
+        return;
+    }
+
+    const clock_alarm_entry_t *entry = &g_alarm.item[index];
     if (hour != NULL) {
-        *hour = g_alarm.hour;
+        *hour = entry->hour;
     }
 
     if (minute != NULL) {
-        *minute = g_alarm.minute;
+        *minute = entry->minute;
     }
 
     if (enabled != NULL) {
-        *enabled = g_alarm.enabled;
+        *enabled = entry->enabled;
     }
 }
+
+bool clock_alarm_get_next(uint8_t *hour, uint8_t *minute, uint8_t *index)
+{
+    return clock_alarm_find_next_entry(hour, minute, index);
+}
+
+void clock_alarm_set(uint8_t hour, uint8_t minute, bool enabled)
+{
+    clock_alarm_set_at(0, hour, minute, enabled);
+}
+
+void clock_alarm_get(uint8_t *hour, uint8_t *minute, bool *enabled)
+{
+    clock_alarm_get_at(0, hour, minute, enabled);
+}
+
 void clock_alarm_enable(bool enabled)
 {
-    g_alarm.enabled = enabled;
+    g_alarm.item[0].enabled = enabled;
+    g_alarm.item[0].last_fire_key[0] = '\0';
 
-    if (!enabled) {
+    if (!enabled && g_alarm.active && g_alarm.active_index == 0) {
         clock_alarm_stop_alert(false);
     }
 }
@@ -487,17 +592,24 @@ void clock_alarm_snooze_minutes(uint8_t minutes)
         minutes = CLOCK_ALARM_SNOOZE_MINUTES;
     }
 
+    clock_alarm_entry_t *entry = clock_alarm_active_entry();
     uint16_t next = (uint16_t)(clock_alarm_minutes_now() + minutes) % (24U * 60U);
-    g_alarm.hour = (uint8_t)(next / 60U);
-    g_alarm.minute = (uint8_t)(next % 60U);
-    g_alarm.enabled = true;
-    g_alarm.last_fire_key[0] = '\0';
+    entry->hour = (uint8_t)(next / 60U);
+    entry->minute = (uint8_t)(next % 60U);
+    entry->enabled = true;
+    entry->last_fire_key[0] = '\0';
     clock_alarm_stop_alert(false);
 }
 
 bool clock_alarm_is_enabled(void)
 {
-    return g_alarm.enabled;
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX; i++) {
+        if (g_alarm.item[i].enabled) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool clock_alarm_is_active(void)

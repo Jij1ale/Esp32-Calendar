@@ -1,6 +1,7 @@
 #include "app_microphone.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,11 +15,20 @@
 #define APP_MIC_DMA_FRAME_NUM 256
 #define APP_MIC_MONITOR_SAMPLES 256
 #define APP_MIC_MONITOR_PERIOD_MS 100
+#define APP_MIC_RECORD_CHUNK_SAMPLES 256
 
 static const char *TAG = "MICROPHONE";
 
 static i2s_chan_handle_t s_rx_chan;
 static TaskHandle_t s_monitor_task;
+static TaskHandle_t s_record_task;
+static bool s_monitor_enabled = true;
+static volatile bool s_recording = false;
+static int16_t *s_record_buf;
+static size_t s_record_cap;
+static size_t s_record_count;
+static int32_t s_record_peak;
+static TickType_t s_record_start_tick;
 static app_microphone_status_t s_status = {
     .sample_rate_hz = APP_MIC_SAMPLE_RATE_HZ,
 };
@@ -66,6 +76,11 @@ static void app_microphone_monitor_task(void *arg)
     (void)arg;
 
     while (1) {
+        if (!s_monitor_enabled || s_recording) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+
         esp_err_t ret = app_microphone_read(samples,
                                             APP_MIC_MONITOR_SAMPLES,
                                             &samples_read,

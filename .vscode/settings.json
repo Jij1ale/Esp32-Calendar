@@ -1,0 +1,26 @@
+{
+  "C_Cpp.intelliSenseEngine": "default",
+  "idf.currentSetup": "E:\\ESP32\\Espressif\\frameworks\\esp-idf-v5.4",
+  "idf.flashType": "UART",
+  "idf.portWin": "COM11",
+  "idf.customExtraVars": {
+    "IDF_TARGET": "esp32s3"
+  },
+  "files.associations": {
+    "gpio.h": "c",
+    "nvs_flash.h": "c"
+  },
+  "terminal.integrated.profiles.windows": {
+    "ESP-IDF PowerShell": {
+      "source": "PowerShell",
+      "args": [
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\open_idf_terminal.ps1"
+      ]
+    }
+  },
+  "terminal.integrated.defaultProfile.windows": "ESP-IDF PowerShell"
+}

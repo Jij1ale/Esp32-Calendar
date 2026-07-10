@@ -1,5 +1,7 @@
 ﻿#include "ui_clock.h"
 
+#include "clock.h"
+
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -1075,17 +1077,21 @@ static lv_obj_t *create_bluetooth_icon(lv_obj_t *parent)
         {5, 6},
     };
 
-    static const lv_point_precise_t lower[] = {
+    static const lv_point_precise_t lower_right[] = {
         {9, 9},
         {14, 12},
         {9, 16},
+    };
+
+    static const lv_point_precise_t lower_left[] = {
         {5, 12},
         {9, 9},
     };
 
     create_line(box, mid, 2, UI_COLOR_WHITE, 2);
     create_line(box, upper, 4, UI_COLOR_WHITE, 2);
-    create_line(box, lower, 5, UI_COLOR_WHITE, 2);
+    create_line(box, lower_right, 3, UI_COLOR_WHITE, 2);
+    create_line(box, lower_left, 2, UI_COLOR_WHITE, 2);
 
     return box;
 }
@@ -1446,13 +1452,11 @@ static void refresh_time(void)
 static void refresh_alarm(void)
 {
     char buf[32];
+    uint8_t hour = 0;
+    uint8_t minute = 0;
 
-    if (g_data.alarm_enabled) {
-        snprintf(buf,
-                 sizeof(buf),
-                 "%u:%02u",
-                 g_data.alarm_hour,
-                 g_data.alarm_minute);
+    if (clock_alarm_get_next(&hour, &minute, NULL)) {
+        snprintf(buf, sizeof(buf), "%u:%02u", hour, minute);
     } else {
         snprintf(buf, sizeof(buf), "--:--");
     }
@@ -1632,18 +1636,18 @@ void ui_clock_create(lv_obj_t *parent)
     g_ui.bt_icon = create_bluetooth_icon(bt_area);
     create_cross_lines(bt_area, &g_ui.bt_cross_1, &g_ui.bt_cross_2);
 
-    lv_obj_t *alarm_area = create_area(parent, 68, 4, 76, 28);
+    lv_obj_t *alarm_area = create_area(parent, 68, 4, 96, 28);
     set_panel_border(alarm_area);
     create_alarm_icon(alarm_area);
-    lv_obj_t *alarm_text_area = create_area(alarm_area, 24, 0, 52, 28);
+    lv_obj_t *alarm_text_area = create_area(alarm_area, 24, 0, 72, 28);
     g_ui.alarm_label = create_label(alarm_text_area,
                                     UI_CLOCK_FONT_NORMAL,
                                     LV_TEXT_ALIGN_CENTER);
 
-    lv_obj_t *unread_area = create_area(parent, 148, 4, 64, 28);
+    lv_obj_t *unread_area = create_area(parent, 168, 4, 44, 28);
     set_panel_border(unread_area);
     create_message_icon(unread_area);
-    lv_obj_t *unread_text_area = create_area(unread_area, 24, 0, 36, 28);
+    lv_obj_t *unread_text_area = create_area(unread_area, 24, 0, 20, 28);
     g_ui.unread_label = create_label(unread_text_area,
                                      UI_CLOCK_FONT_NORMAL,
                                      LV_TEXT_ALIGN_CENTER);

@@ -1,4 +1,4 @@
-idf_component_register(
+﻿idf_component_register(
     SRCS
         "ui.c"
         "ui_clock.c"
@@ -16,4 +16,6 @@ idf_component_register(
         clock
         DFPLAYER
         WIFI
+        RTC
+        MICROPHONE
 )
