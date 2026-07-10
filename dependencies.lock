@@ -1,0 +1,24 @@
+dependencies:
+  cmake_utilities:
+    dependencies: []
+    source:
+      path: E:\ESP32\Hardware\components\cmake_utilities
+      type: local
+    version: 0.5.3
+  idf:
+    source:
+      type: idf
+    version: 5.4.0
+  lvgl/lvgl:
+    dependencies: []
+    source:
+      path: E:\ESP32\Hardware\components\lvgl
+      type: local
+    version: '*'
+direct_dependencies:
+- cmake_utilities
+- idf
+- lvgl/lvgl
+manifest_hash: 077a0bb1672ddf53c0e75f6a9d17fdd7e9438840108684357b04cc063131bfa5
+target: esp32s3
+version: 2.0.0

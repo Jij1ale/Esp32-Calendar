@@ -1,0 +1,30 @@
+fatal: detected dubious ownership in repository at 'E:/ESP32/Espressif/frameworks/esp-idf-v5.4'
+'E:/ESP32/Espressif/frameworks/esp-idf-v5.4' is owned by:
+	jjl/18654 (S-1-5-21-2262177213-81984000-382232319-1001)
+but the current user is:
+	jjl/CodexSandboxOffline (S-1-5-21-2262177213-81984000-382232319-1004)
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory E:/ESP32/Espressif/frameworks/esp-idf-v5.4
+CMake Warning at E:/ESP32/Espressif/frameworks/esp-idf-v5.4/tools/cmake/project.cmake:559 (message):
+  enabled ccache in build but ccache program not found
+Call Stack (most recent call first):
+  CMakeLists.txt:6 (project)
+
+
+fatal: detected dubious ownership in repository at 'E:/ESP32/Espressif/frameworks/esp-idf-v5.4'
+'E:/ESP32/Espressif/frameworks/esp-idf-v5.4' is owned by:
+	jjl/18654 (S-1-5-21-2262177213-81984000-382232319-1001)
+but the current user is:
+	jjl/CodexSandboxOffline (S-1-5-21-2262177213-81984000-382232319-1004)
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory E:/ESP32/Espressif/frameworks/esp-idf-v5.4
+fatal: detected dubious ownership in repository at 'E:/ESP32/Espressif/frameworks/esp-idf-v5.4/components/openthread/openthread'
+'E:/ESP32/Espressif/frameworks/esp-idf-v5.4/components/openthread/openthread/.git' is owned by:
+	jjl/18654 (S-1-5-21-2262177213-81984000-382232319-1001)
+but the current user is:
+	jjl/CodexSandboxOffline (S-1-5-21-2262177213-81984000-382232319-1004)
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory E:/ESP32/Espressif/frameworks/esp-idf-v5.4/components/openthread/openthread

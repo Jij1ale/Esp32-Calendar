@@ -1,0 +1,21 @@
+[0/1] Re-running CMake...
+-- git rev-parse returned 'fatal: detected dubious ownership in repository at 'E:/ESP32/Espressif/frameworks/esp-idf-v5.4'
+'E:/ESP32/Espressif/frameworks/esp-idf-v5.4' is owned by:
+	jjl/18654 (S-1-5-21-2262177213-81984000-382232319-1001)
+but the current user is:
+	jjl/CodexSandboxOffline (S-1-5-21-2262177213-81984000-382232319-1004)
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory E:/ESP32/Espressif/frameworks/esp-idf-v5.4'
+-- git rev-parse returned 'fatal: not a git repository (or any of the parent directories): .git'
+-- Could not use 'git describe' to determine PROJECT_VER.
+-- Building ESP-IDF components for target esp32s3
+NOTICE: Using component placed at E:\ESP32\Hardware\components\cmake_utilities for dependency "cmake_utilities"(introduced by component "esp_lcd_ili9341")
+NOTICE: Using component placed at E:\ESP32\Hardware\components\lvgl for dependency "lvgl/lvgl"(introduced by component "esp_lvgl_port")
+NOTICE: Using component placed at E:\ESP32\Hardware\components\cmake_utilities for dependency "cmake_utilities", specified in E:\ESP32\Hardware\components\esp_lcd_ili9341\idf_component.yml
+NOTICE: Using component placed at E:\ESP32\Hardware\components\lvgl for dependency "lvgl/lvgl", specified in E:\ESP32\Hardware\components\esp_lvgl_port\idf_component.yml
+NOTICE: Processing 1 dependencies:
+NOTICE: [1/1] idf (5.4.0)
+-- Configuring incomplete, errors occurred!
+FAILED: build.ninja 
+E:\ESP32\Espressif\tools\cmake\3.30.2\bin\cmake.exe --regenerate-during-build -SE:\ESP32\Hardware -BE:\ESP32\Hardware\build

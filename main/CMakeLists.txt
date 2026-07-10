@@ -1,0 +1,20 @@
+idf_component_register(SRCS 
+                        "main.c"
+                    INCLUDE_DIRS "."
+                    REQUIRES 
+                        BSP
+                        lvgl
+                        esp_lvgl_port
+                        RTC
+                        AHT20
+                        UI
+                        clock
+                        DFPLAYER
+                        WIFI
+                        BLUETOOTH
+                        APP_CONTROL
+                        WEATHER
+                        SMOKE
+                        SECURITY
+                        MICROPHONE
+                    )

@@ -1,0 +1,76 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.example.esp32calendar.app-debug-4:/values_values.arsc.flat",
+            "map": [
+                {
+                    "source": "E:\\ESP32\\Hardware\\esp32_calendar_android\\app\\src\\main\\res\\values\\strings.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "57",
+                        "endColumns": "51",
+                        "endOffsets": "104"
+                    },
+                    "to": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "51",
+                        "endOffsets": "102"
+                    }
+                },
+                {
+                    "source": "E:\\ESP32\\Hardware\\esp32_calendar_android\\app\\src\\main\\res\\values\\styles.xml",
+                    "from": {
+                        "startLines": "-1",
+                        "startColumns": "-1",
+                        "startOffsets": "-1"
+                    },
+                    "to": {
+                        "startLines": "3",
+                        "startColumns": "4",
+                        "startOffsets": "107",
+                        "endLines": "9",
+                        "endColumns": "12",
+                        "endOffsets": "492"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "C:\\Users\\18654\\.gradle\\daemon\\9.3.0\\com.example.esp32calendar.app-debug-4:\\values_values.arsc.flat",
+            "map": [
+                {
+                    "source": "E:\\ESP32\\Hardware\\esp32_calendar_android\\app\\src\\main\\res\\values\\strings.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "46",
+                        "endOffsets": "97"
+                    }
+                },
+                {
+                    "source": "E:\\ESP32\\Hardware\\esp32_calendar_android\\app\\src\\main\\res\\values\\styles.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endLines": "8",
+                        "endColumns": "12",
+                        "endOffsets": "440"
+                    },
+                    "to": {
+                        "startLines": "3",
+                        "startColumns": "4",
+                        "startOffsets": "102",
+                        "endLines": "9",
+                        "endColumns": "12",
+                        "endOffsets": "487"
+                    }
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,77 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.example.esp32calendar"
+4    android:versionCode="1"
+5    android:versionName="1.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="35" />
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:3:5-67
+11-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:3:22-64
+12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+12-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:4:5-79
+12-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:4:22-76
+13    <uses-permission
+13-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:5:5-95
+14        android:name="android.permission.BLUETOOTH"
+14-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:5:22-65
+15        android:maxSdkVersion="30" />
+15-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:5:66-92
+16    <uses-permission
+16-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:6:5-101
+17        android:name="android.permission.BLUETOOTH_ADMIN"
+17-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:6:22-71
+18        android:maxSdkVersion="30" />
+18-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:6:72-98
+19    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+19-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:7:5-79
+19-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:7:22-76
+20    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+20-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:8:5-73
+20-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:8:22-70
+21    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+21-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:9:5-76
+21-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:9:22-73
+22
+23    <uses-feature
+23-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:11:5-91
+24        android:name="android.hardware.bluetooth_le"
+24-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:11:19-63
+25        android:required="false" />
+25-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:11:64-88
+26
+27    <application
+27-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:13:5-26:19
+28        android:allowBackup="true"
+28-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:14:9-35
+29        android:debuggable="true"
+30        android:extractNativeLibs="false"
+31        android:label="@string/app_name"
+31-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:15:9-41
+32        android:theme="@style/AppTheme"
+32-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:16:9-40
+33        android:usesCleartextTraffic="true" >
+33-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:17:9-44
+34        <activity
+34-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:18:9-25:20
+35            android:name="com.example.esp32calendar.MainActivity"
+35-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:19:13-41
+36            android:exported="true" >
+36-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:20:13-36
+37            <intent-filter>
+37-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:21:13-24:29
+38                <action android:name="android.intent.action.MAIN" />
+38-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:22:17-69
+38-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:22:25-66
+39
+40                <category android:name="android.intent.category.LAUNCHER" />
+40-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:23:17-77
+40-->E:\ESP32\Hardware\esp32_calendar_android\app\src\main\AndroidManifest.xml:23:27-74
+41            </intent-filter>
+42        </activity>
+43    </application>
+44
+45</manifest>
