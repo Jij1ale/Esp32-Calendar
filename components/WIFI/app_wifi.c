@@ -50,13 +50,16 @@ static void app_wifi_event_handler(void *arg,
     (void)arg;
     (void)event_base;
 
+#if APP_WIFI_ENABLE_SOFTAP
     if (event_id == WIFI_EVENT_AP_STACONNECTED) {
         const wifi_event_ap_staconnected_t *event = (const wifi_event_ap_staconnected_t *)event_data;
         ESP_LOGI(TAG, "station connected, aid=%d", event->aid);
     } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
         const wifi_event_ap_stadisconnected_t *event = (const wifi_event_ap_stadisconnected_t *)event_data;
         ESP_LOGI(TAG, "station disconnected, aid=%d", event->aid);
-    } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
+    } else
+#endif
+    if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
         ESP_LOGW(TAG, "STA disconnected, retrying");
         app_wifi_set_ui_connected(false);
         esp_wifi_connect();
@@ -72,6 +75,7 @@ static void app_wifi_weather_fetch_task(void *arg)
     }
     vTaskDelete(NULL);
 }
+
 static void app_wifi_ip_event_handler(void *arg,
                                       esp_event_base_t event_base,
                                       int32_t event_id,
@@ -88,7 +92,7 @@ static void app_wifi_ip_event_handler(void *arg,
     }
 }
 
-esp_err_t app_wifi_init_softap(void)
+esp_err_t app_wifi_init(void)
 {
     if (g_wifi_initialized) {
         return ESP_OK;
@@ -102,10 +106,12 @@ esp_err_t app_wifi_init_softap(void)
         ESP_RETURN_ON_ERROR(ret, TAG, "create event loop failed");
     }
 
+#if APP_WIFI_ENABLE_SOFTAP
     esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap();
     if (ap_netif == NULL) {
         return ESP_FAIL;
     }
+#endif
 
     g_sta_netif = esp_netif_create_default_wifi_sta();
     if (g_sta_netif == NULL) {
@@ -129,6 +135,7 @@ esp_err_t app_wifi_init_softap(void)
                         TAG,
                         "register ip event failed");
 
+#if APP_WIFI_ENABLE_SOFTAP
     wifi_config_t wifi_config = {
         .ap = {
             .ssid = APP_WIFI_AP_SSID,
@@ -149,14 +156,21 @@ esp_err_t app_wifi_init_softap(void)
 
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_APSTA), TAG, "set wifi mode failed");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_AP, &wifi_config), TAG, "set ap config failed");
+#else
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "set wifi mode failed");
+#endif
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start wifi failed");
 
     g_wifi_initialized = true;
+#if APP_WIFI_ENABLE_SOFTAP
     ESP_LOGI(TAG,
-             "SoftAP started: ssid=%s password=%s channel=%d",
+             "SoftAP+STA started: ssid=%s password=%s channel=%d",
              APP_WIFI_AP_SSID,
              APP_WIFI_AP_PASSWORD,
              APP_WIFI_AP_CHANNEL);
+#else
+    ESP_LOGI(TAG, "WiFi STA ready (SoftAP disabled)");
+#endif
     return ESP_OK;
 }
 
@@ -168,7 +182,7 @@ esp_err_t app_wifi_connect_sta(const char *ssid, const char *password)
         return ESP_ERR_INVALID_ARG;
     }
 
-    ESP_RETURN_ON_ERROR(app_wifi_init_softap(), TAG, "init wifi failed");
+    ESP_RETURN_ON_ERROR(app_wifi_init(), TAG, "init wifi failed");
 
     snprintf((char *)wifi_config.sta.ssid, sizeof(wifi_config.sta.ssid), "%s", ssid);
     if (password != NULL) {
@@ -184,6 +198,7 @@ esp_err_t app_wifi_connect_sta(const char *ssid, const char *password)
     ESP_LOGI(TAG, "STA connecting: ssid=%s", ssid);
     return ESP_OK;
 }
+
 esp_err_t app_wifi_scan(app_wifi_ap_record_t *records, uint16_t max_records, uint16_t *count)
 {
     uint16_t ap_count = APP_WIFI_SCAN_MAX_AP;
@@ -210,7 +225,7 @@ esp_err_t app_wifi_scan(app_wifi_ap_record_t *records, uint16_t max_records, uin
         return ESP_ERR_NO_MEM;
     }
 
-    ret = app_wifi_init_softap();
+    ret = app_wifi_init();
     if (ret == ESP_OK) {
         ret = esp_wifi_scan_start(&scan_config, true);
     }

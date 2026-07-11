@@ -26,22 +26,25 @@
 #include "app_smoke.h"
 #include "app_security.h"
 #include "app_microphone.h"
+#include "app_voice.h"
 
 static const char *TAG = "APP";
 #define APP_ENABLE_BLE 1
 #define APP_ENABLE_WIFI 0
 #define APP_ENABLE_WEATHER 0
 #define APP_ENABLE_AHT20 1
-#define APP_ENABLE_DFPLAYER 0
-#define APP_ENABLE_SMOKE 0
+#define APP_ENABLE_DFPLAYER 1
+#define APP_ENABLE_SMOKE 1
 #define APP_ENABLE_SECURITY 1
 #define APP_ENABLE_MICROPHONE 1
+#define APP_ENABLE_VOICE 0
 static void app_log_heap(const char *stage)
 {
-    ESP_LOGI(TAG, "heap %s: free=%u min=%u largest=%u",
+    ESP_LOGI(TAG,
+             "heap %s: internal=%u psram=%u largest=%u",
              stage,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 }
 
@@ -200,7 +203,7 @@ void app_main(void)
     clock_alarm_init();
 
     if (APP_ENABLE_WIFI) {
-        esp_err_t wifi_ret = app_wifi_init_softap();
+        esp_err_t wifi_ret = app_wifi_init();
         if (wifi_ret != ESP_OK) {
             ESP_LOGW(TAG, "WiFi init skipped: %s", esp_err_to_name(wifi_ret));
         } else {
@@ -261,15 +264,19 @@ void app_main(void)
         ESP_LOGW(TAG, "Security monitor disabled for reset isolation test");
     }
     app_log_heap("after app tasks");
-    if (APP_ENABLE_MICROPHONE) {
+    if (APP_ENABLE_VOICE) {
+        esp_err_t voice_ret = app_voice_start();
+        if (voice_ret != ESP_OK) {
+            ESP_LOGW(TAG, "Voice init skipped: %s", esp_err_to_name(voice_ret));
+        }
+        app_log_heap("after voice");
+    } else if (APP_ENABLE_MICROPHONE) {
         esp_err_t mic_ret = app_microphone_start();
         if (mic_ret != ESP_OK) {
             ESP_LOGW(TAG, "Microphone init skipped: %s", esp_err_to_name(mic_ret));
         }
-    } else {
-        ESP_LOGW(TAG, "Microphone disabled for reset isolation test");
+        app_log_heap("after microphone");
     }
-    app_log_heap("after microphone");
 
     while (1) {
         if (APP_ENABLE_AHT20 && ++aht20_log_ticks >= 5) {

@@ -144,7 +144,6 @@ esp_err_t dfplayer_init(void)
     (void)dfplayer_send_cmd(DFPLAYER_CMD_RESET, 0);
     vTaskDelay(pdMS_TO_TICKS(1200));
     ESP_RETURN_ON_ERROR(dfplayer_set_volume(DFPLAYER_DEFAULT_VOLUME), TAG, "set volume failed");
-    ESP_RETURN_ON_ERROR(dfplayer_play_track(1), TAG, "play first track failed");
 
     BaseType_t task_ret = xTaskCreate(dfplayer_debug_task,
                                       "dfplayer_debug",

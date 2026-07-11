@@ -17,5 +17,6 @@
         DFPLAYER
         WIFI
         RTC
-        MICROPHONE
+        SECURITY
+        ASSISTANT
 )

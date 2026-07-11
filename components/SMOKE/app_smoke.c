@@ -3,14 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "clock.h"
 #include "dfplayer.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/timers.h"
 #include "led.h"
 #include "ui_clock.h"
 
@@ -21,11 +19,12 @@
 #define APP_SMOKE_ALARM_CLEAR_COUNT 8
 #define APP_SMOKE_DFPLAYER_TRACK 2
 #define APP_SMOKE_LED_BLINK_MS 300
+#define APP_SMOKE_TASK_STACK 4096
+#define APP_SMOKE_TASK_LOOP_MS 50
 
 static const char *TAG = "APP_SMOKE";
 static adc_oneshot_unit_handle_t s_adc_handle;
-static TimerHandle_t s_smoke_timer;
-static TimerHandle_t s_led_timer;
+static TaskHandle_t s_smoke_task;
 static app_smoke_status_t s_status = {
     .threshold = APP_SMOKE_DEFAULT_THRESHOLD,
 };
@@ -42,17 +41,6 @@ static void app_smoke_update_ui(void)
     ui_clock_set_data(&data);
 }
 
-static void app_smoke_led_timer_cb(TimerHandle_t timer)
-{
-    (void)timer;
-
-    if (s_status.alarm_active) {
-        LED_TOGGLE();
-    } else {
-        LED(1);
-    }
-}
-
 static void app_smoke_enter_alarm(void)
 {
     if (s_status.alarm_active) {
@@ -62,10 +50,6 @@ static void app_smoke_enter_alarm(void)
     s_status.alarm_active = true;
     s_status.alarm_count++;
     s_alert_audio_played = false;
-
-    if (s_led_timer != NULL) {
-        xTimerStart(s_led_timer, 0);
-    }
 
     if (!s_alert_audio_played) {
         esp_err_t ret = dfplayer_play_track(APP_SMOKE_DFPLAYER_TRACK);
@@ -93,17 +77,11 @@ static void app_smoke_clear_alarm(void)
     s_under_threshold_count = 0;
     LED(1);
 
-    if (s_led_timer != NULL) {
-        xTimerStop(s_led_timer, 0);
-    }
-
     ESP_LOGI(TAG, "fire alarm cleared: smoke=%u", s_status.filtered);
 }
 
-static void app_smoke_timer_cb(TimerHandle_t timer)
+static void app_smoke_sample_once(void)
 {
-    (void)timer;
-
     int raw = 0;
     esp_err_t ret = adc_oneshot_read(s_adc_handle, APP_SMOKE_ADC_CHANNEL, &raw);
     if (ret != ESP_OK) {
@@ -145,6 +123,32 @@ static void app_smoke_timer_cb(TimerHandle_t timer)
     }
 }
 
+static void app_smoke_task(void *arg)
+{
+    TickType_t last_sample = 0;
+    TickType_t last_led = 0;
+
+    (void)arg;
+
+    while (1) {
+        TickType_t now = xTaskGetTickCount();
+
+        if ((now - last_sample) >= pdMS_TO_TICKS(APP_SMOKE_SAMPLE_MS)) {
+            last_sample = now;
+            app_smoke_sample_once();
+        }
+
+        if (s_status.alarm_active) {
+            if ((now - last_led) >= pdMS_TO_TICKS(APP_SMOKE_LED_BLINK_MS)) {
+                last_led = now;
+                LED_TOGGLE();
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(APP_SMOKE_TASK_LOOP_MS));
+    }
+}
+
 esp_err_t app_smoke_start(void)
 {
     if (s_status.initialized) {
@@ -168,26 +172,17 @@ esp_err_t app_smoke_start(void)
 
     led_init();
 
-    s_led_timer = xTimerCreate("smoke_led",
-                               pdMS_TO_TICKS(APP_SMOKE_LED_BLINK_MS),
-                               pdTRUE,
-                               NULL,
-                               app_smoke_led_timer_cb);
-    if (s_led_timer == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    s_smoke_timer = xTimerCreate("smoke",
-                                 pdMS_TO_TICKS(APP_SMOKE_SAMPLE_MS),
-                                 pdTRUE,
-                                 NULL,
-                                 app_smoke_timer_cb);
-    if (s_smoke_timer == NULL) {
+    if (xTaskCreate(app_smoke_task,
+                    "smoke",
+                    APP_SMOKE_TASK_STACK,
+                    NULL,
+                    tskIDLE_PRIORITY + 1,
+                    &s_smoke_task) != pdPASS) {
+        s_smoke_task = NULL;
         return ESP_ERR_NO_MEM;
     }
 
     s_status.initialized = true;
-    xTimerStart(s_smoke_timer, 0);
 
     ESP_LOGI(TAG,
              "MQ-2 smoke monitor started: gpio=%d adc1_ch=%d threshold=%u",

@@ -215,6 +215,51 @@ bool ui_events_get(uint8_t index, ui_event_item_t *event)
     return true;
 }
 
+static uint64_t now_event_key(void)
+{
+    time_t now = time(NULL);
+    struct tm tmv = {0};
+
+    if (now > 0) {
+        localtime_r(&now, &tmv);
+    }
+    if (tmv.tm_year + 1900 < 2024) {
+        return 0;
+    }
+
+    ui_event_item_t cur = {
+        .year = (uint16_t)(tmv.tm_year + 1900),
+        .month = (uint8_t)(tmv.tm_mon + 1),
+        .day = (uint8_t)tmv.tm_mday,
+        .hour = (uint8_t)tmv.tm_hour,
+        .minute = (uint8_t)tmv.tm_min,
+    };
+    return event_key(&cur);
+}
+
+uint8_t ui_events_get_upcoming(ui_event_item_t *out, uint8_t max_count)
+{
+    uint8_t written = 0;
+    uint64_t now_key;
+
+    if (out == NULL || max_count == 0) {
+        return 0;
+    }
+
+    now_key = now_event_key();
+
+    portENTER_CRITICAL(&s_events_lock);
+    for (uint8_t i = 0; i < s_event_count && written < max_count; i++) {
+        if (event_key(&s_events[i]) < now_key) {
+            continue;
+        }
+        out[written++] = s_events[i];
+    }
+    portEXIT_CRITICAL(&s_events_lock);
+
+    return written;
+}
+
 size_t ui_events_build_tomorrow_ticker(const char *today_text, char *buffer, size_t buffer_size)
 {
     uint16_t year = 0;
@@ -222,6 +267,7 @@ size_t ui_events_build_tomorrow_ticker(const char *today_text, char *buffer, siz
     uint8_t day = 0;
     size_t used = 0;
     uint8_t shown = 0;
+    uint8_t match_count = 0;
 
     if (buffer == NULL || buffer_size == 0) {
         return 0;
@@ -235,19 +281,45 @@ size_t ui_events_build_tomorrow_ticker(const char *today_text, char *buffer, siz
     portENTER_CRITICAL(&s_events_lock);
     for (uint8_t i = 0; i < s_event_count; i++) {
         const ui_event_item_t *event = &s_events[i];
+        if (event->year == year && event->month == month && event->day == day) {
+            match_count++;
+        }
+    }
+
+    for (uint8_t i = 0; i < s_event_count; i++) {
+        const ui_event_item_t *event = &s_events[i];
+        char content[UI_EVENT_CONTENT_MAX_LEN];
+        int written;
 
         if (event->year != year || event->month != month || event->day != day) {
             continue;
         }
 
-        int written = snprintf(buffer + used,
+        /* Keep ticker on one horizontal line. */
+        snprintf(content, sizeof(content), "%s", event->content);
+        for (char *p = content; *p != '\0'; p++) {
+            if (*p == '\n' || *p == '\r' || *p == '\t') {
+                *p = ' ';
+            }
+        }
+
+        if (match_count <= 1U) {
+            written = snprintf(buffer + used,
+                               buffer_size - used,
+                               "%02u:%02u %s",
+                               event->hour,
+                               event->minute,
+                               content);
+        } else {
+            written = snprintf(buffer + used,
                                buffer_size - used,
                                "%s%u.%02u:%02u %s",
                                shown == 0 ? "" : "  ",
                                (unsigned)shown + 1U,
                                event->hour,
                                event->minute,
-                               event->content);
+                               content);
+        }
         if (written < 0) {
             break;
         }

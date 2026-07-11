@@ -24,6 +24,8 @@ bool ui_events_add(const ui_event_item_t *event);
 void ui_events_clear(void);
 uint8_t ui_events_count(void);
 bool ui_events_get(uint8_t index, ui_event_item_t *event);
+/** Copy upcoming (not yet past) events into out[], sorted ascending. Returns count. */
+uint8_t ui_events_get_upcoming(ui_event_item_t *out, uint8_t max_count);
 size_t ui_events_build_tomorrow_ticker(const char *today_text, char *buffer, size_t buffer_size);
 
 #ifdef __cplusplus

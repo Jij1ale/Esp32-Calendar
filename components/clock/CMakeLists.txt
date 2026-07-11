@@ -10,4 +10,6 @@ idf_component_register(
         UI
         lvgl
         esp_lvgl_port
+        DFPLAYER
+        nvs_flash
 )

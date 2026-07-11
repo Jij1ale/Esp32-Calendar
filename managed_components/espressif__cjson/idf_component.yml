@@ -1,0 +1,4 @@
+version: "1.7.19"
+description: "cJSON for ESP-IDF (local)"
+dependencies:
+  idf: ">=5.0"

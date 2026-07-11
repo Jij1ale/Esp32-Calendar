@@ -6,10 +6,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "dfplayer.h"
 #include "esp_lvgl_port.h"
 #include "fonts.h"
 #include "led.h"
 #include "lvgl.h"
+#include "nvs.h"
 #include "ui_clock.h"
 
 #define CLOCK_ALARM_W 320
@@ -21,6 +23,8 @@
 #define CLOCK_ALARM_INPUT_GUARD_MS 1000
 #define CLOCK_ALARM_TASK_STACK 4096
 #define CLOCK_ALARM_TASK_DELAY_MS 100
+#define CLOCK_ALARM_NVS_NAMESPACE "alarm"
+#define CLOCK_ALARM_NVS_KEY "cfg"
 
 #define CLOCK_ALARM_BG lv_color_hex(0x000000)
 #define CLOCK_ALARM_PANEL lv_color_hex(0x101010)
@@ -32,8 +36,20 @@ typedef struct {
     bool enabled;
     uint8_t hour;
     uint8_t minute;
+    uint16_t track;
     char last_fire_key[32];
 } clock_alarm_entry_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t enabled;
+    uint8_t hour;
+    uint8_t minute;
+    uint16_t track;
+} clock_alarm_nvs_item_t;
+
+typedef struct __attribute__((packed)) {
+    clock_alarm_nvs_item_t item[CLOCK_ALARM_MAX];
+} clock_alarm_nvs_cfg_t;
 
 typedef struct {
     bool initialized;
@@ -53,6 +69,71 @@ typedef struct {
 static clock_alarm_t g_alarm;
 
 static uint16_t clock_alarm_minutes_now(void);
+static void clock_alarm_nvs_load(void);
+static void clock_alarm_nvs_save(void);
+
+static uint16_t clock_alarm_clamp_track(uint16_t track)
+{
+    if (track == 0) {
+        return CLOCK_ALARM_TRACK_DEFAULT;
+    }
+    if (track > CLOCK_ALARM_TRACK_MAX) {
+        return CLOCK_ALARM_TRACK_MAX;
+    }
+    return track;
+}
+
+static void clock_alarm_nvs_load(void)
+{
+    nvs_handle_t nvs;
+    clock_alarm_nvs_cfg_t cfg;
+    size_t len = sizeof(cfg);
+
+    if (nvs_open(CLOCK_ALARM_NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return;
+    }
+
+    esp_err_t ret = nvs_get_blob(nvs, CLOCK_ALARM_NVS_KEY, &cfg, &len);
+    nvs_close(nvs);
+    if (ret != ESP_OK || len != sizeof(cfg)) {
+        return;
+    }
+
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX; i++) {
+        clock_alarm_entry_t *entry = &g_alarm.item[i];
+        const clock_alarm_nvs_item_t *src = &cfg.item[i];
+
+        entry->enabled = src->enabled != 0;
+        entry->hour = src->hour <= 23 ? src->hour : 7;
+        entry->minute = src->minute <= 59 ? src->minute : 30;
+        entry->track = clock_alarm_clamp_track(src->track);
+        entry->last_fire_key[0] = '\0';
+    }
+}
+
+static void clock_alarm_nvs_save(void)
+{
+    nvs_handle_t nvs;
+    clock_alarm_nvs_cfg_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX; i++) {
+        const clock_alarm_entry_t *entry = &g_alarm.item[i];
+        cfg.item[i].enabled = entry->enabled ? 1U : 0U;
+        cfg.item[i].hour = entry->hour;
+        cfg.item[i].minute = entry->minute;
+        cfg.item[i].track = clock_alarm_clamp_track(entry->track);
+    }
+
+    if (nvs_open(CLOCK_ALARM_NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+
+    if (nvs_set_blob(nvs, CLOCK_ALARM_NVS_KEY, &cfg, sizeof(cfg)) == ESP_OK) {
+        (void)nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+}
 
 static clock_alarm_entry_t *clock_alarm_active_entry(void)
 {
@@ -171,6 +252,7 @@ static void clock_alarm_stop_alert(bool disable_alarm)
     g_alarm.input_ready = false;
     LED(1);
     g_alarm.active = false;
+    (void)dfplayer_stop();
 
     if (disable_alarm) {
         clock_alarm_active_entry()->enabled = false;
@@ -221,7 +303,7 @@ static void clock_alarm_close_event_cb(lv_event_t *event)
         return;
     }
 
-    clock_alarm_stop_alert(true);
+    clock_alarm_stop_alert(false);
     lv_async_call(clock_alarm_return_to_clock_async, NULL);
 }
 
@@ -272,6 +354,12 @@ static void clock_alarm_start_alert(void)
     g_alarm.shown_tick = 0;
     g_alarm.started_tick = xTaskGetTickCount();
 
+    uint16_t track = clock_alarm_active_entry()->track;
+    if (track == 0) {
+        track = CLOCK_ALARM_TRACK_DEFAULT;
+    }
+    (void)dfplayer_play_track(track);
+
     if (lvgl_port_lock(300)) {
         clock_alarm_show_screen_locked();
         lvgl_port_unlock();
@@ -311,7 +399,7 @@ static void clock_alarm_show_screen_locked(void)
     lv_obj_center(g_alarm.time_label);
     clock_alarm_refresh_time_locked();
 
-    clock_alarm_button(root, 26, 172, 126, 42, "\xE5\x85\xB3\xE9\x97\xAD\xE9\x97\xB9\xE9\x92\x9F", clock_alarm_close_event_cb);
+    clock_alarm_button(root, 26, 172, 126, 42, "\xE6\x98\x8E\xE5\xA4\xA9\xE5\x86\x8D\xE5\x93\x8D", clock_alarm_close_event_cb);
     clock_alarm_button(root, 168, 172, 126, 42, "\xE5\xBB\xB6\xE5\x90\x8E\xE4\xBA\x94\xE5\x88\x86\xE9\x92\x9F", clock_alarm_snooze_event_cb);
 }
 
@@ -467,13 +555,20 @@ void clock_alarm_init(void)
     g_alarm.item[0].hour = data.alarm_hour <= 23 ? data.alarm_hour : 7;
     g_alarm.item[0].minute = data.alarm_minute <= 59 ? data.alarm_minute : 30;
     g_alarm.item[0].enabled = data.alarm_enabled;
+    g_alarm.item[0].track = CLOCK_ALARM_TRACK_DEFAULT;
     g_alarm.active_index = 0;
 
     for (uint8_t i = 1; i < CLOCK_ALARM_MAX; i++) {
         g_alarm.item[i].hour = (uint8_t)((7U + i) % 24U);
         g_alarm.item[i].minute = 30;
         g_alarm.item[i].enabled = false;
+        g_alarm.item[i].track = (uint16_t)(i + 1U);
+        if (g_alarm.item[i].track > CLOCK_ALARM_TRACK_MAX) {
+            g_alarm.item[i].track = CLOCK_ALARM_TRACK_DEFAULT;
+        }
     }
+
+    clock_alarm_nvs_load();
 
     g_alarm.task_stop = false;
     if (xTaskCreate(clock_alarm_task,
@@ -525,6 +620,8 @@ void clock_alarm_set_at(uint8_t index, uint8_t hour, uint8_t minute, bool enable
     if (!enabled && g_alarm.active && g_alarm.active_index == index) {
         clock_alarm_stop_alert(false);
     }
+
+    clock_alarm_nvs_save();
 }
 
 void clock_alarm_get_at(uint8_t index, uint8_t *hour, uint8_t *minute, bool *enabled)
@@ -556,6 +653,26 @@ void clock_alarm_get_at(uint8_t index, uint8_t *hour, uint8_t *minute, bool *ena
     }
 }
 
+void clock_alarm_set_track_at(uint8_t index, uint16_t track)
+{
+    if (index >= CLOCK_ALARM_MAX) {
+        return;
+    }
+
+    g_alarm.item[index].track = clock_alarm_clamp_track(track);
+    clock_alarm_nvs_save();
+}
+
+uint16_t clock_alarm_get_track_at(uint8_t index)
+{
+    if (index >= CLOCK_ALARM_MAX) {
+        return CLOCK_ALARM_TRACK_DEFAULT;
+    }
+
+    uint16_t track = g_alarm.item[index].track;
+    return track == 0 ? CLOCK_ALARM_TRACK_DEFAULT : track;
+}
+
 bool clock_alarm_get_next(uint8_t *hour, uint8_t *minute, uint8_t *index)
 {
     return clock_alarm_find_next_entry(hour, minute, index);
@@ -579,11 +696,13 @@ void clock_alarm_enable(bool enabled)
     if (!enabled && g_alarm.active && g_alarm.active_index == 0) {
         clock_alarm_stop_alert(false);
     }
+
+    clock_alarm_nvs_save();
 }
 
 void clock_alarm_close(void)
 {
-    clock_alarm_stop_alert(true);
+    clock_alarm_stop_alert(false);
 }
 
 void clock_alarm_snooze_minutes(uint8_t minutes)

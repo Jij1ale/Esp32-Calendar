@@ -7,6 +7,7 @@
 #include <time.h>
 #include <stdlib.h>
 
+#include "app_security.h"
 #include "esp_lvgl_port.h"
 #include "fonts.h"
 #include "ui_events.h"
@@ -25,13 +26,15 @@
 #define UI_COLOR_WHITE        lv_color_hex(0xFFFFFF)
 #define UI_COLOR_GRAY         lv_color_hex(0x777777)
 #define UI_COLOR_YELLOW       lv_color_hex(0xFFD447)
+#define UI_COLOR_ORANGE       lv_color_hex(0xFF8A00)
 #define UI_COLOR_BLUE         lv_color_hex(0x4DA3FF)
 #define UI_COLOR_CYAN         lv_color_hex(0x5EEAD4)
 #define UI_COLOR_GREEN        lv_color_hex(0x66DD66)
-#define UI_COLOR_BORDER       lv_color_hex(0x303030)
+#define UI_COLOR_RED          lv_color_hex(0xFF3B30)
 
 #define UI_CLOCK_DEBUG_BOX    0
 #define UI_CLOCK_MIN_VALID_YEAR 2024
+#define UI_CLOCK_ALERT_MS     2000
 
 typedef struct {
     lv_obj_t *root;
@@ -72,9 +75,13 @@ typedef struct {
     bool time_drawn_valid;
 
     lv_obj_t *alarm_label;
-    lv_obj_t *unread_label;
-    lv_obj_t *smoke_label;
     lv_obj_t *lock_label;
+    lv_obj_t *lock_icon_box;
+    bool lock_icon_unlocked;
+    bool lock_icon_drawn;
+    lv_obj_t *lock_btn;
+    lv_obj_t *alert_label;
+    lv_timer_t *alert_timer;
 
     lv_obj_t *temperature_label;
     lv_obj_t *humidity_label;
@@ -223,14 +230,6 @@ static void set_label_text(lv_obj_t *label, const char *text)
     if (label != NULL) {
         lv_label_set_text(label, text);
     }
-}
-
-static void set_panel_border(lv_obj_t *obj)
-{
-    lv_obj_set_style_border_width(obj, 1, 0);
-    lv_obj_set_style_border_color(obj, UI_COLOR_BORDER, 0);
-    lv_obj_set_style_border_opa(obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(obj, 4, 0);
 }
 
 static void line_points_delete_cb(lv_event_t *e)
@@ -495,49 +494,6 @@ static void create_alarm_icon(lv_obj_t *parent)
         }
     }
 }
-static void create_message_icon(lv_obj_t *parent)
-{
-    static const lv_point_precise_t flap_1[] = {
-        {3, 8},
-        {12, 15},
-        {21, 8},
-    };
-    static const lv_point_precise_t flap_2[] = {
-        {3, 20},
-        {10, 14},
-    };
-    static const lv_point_precise_t flap_3[] = {
-        {21, 20},
-        {14, 14},
-    };
-
-    create_filled_rect(parent, 3, 7, 18, 14, 2, UI_COLOR_WHITE);
-    create_filled_rect(parent, 5, 9, 14, 10, 1, UI_COLOR_BG);
-    create_line(parent, flap_1, 3, UI_COLOR_WHITE, 2);
-    create_line(parent, flap_2, 2, UI_COLOR_WHITE, 2);
-    create_line(parent, flap_3, 2, UI_COLOR_WHITE, 2);
-}
-
-static void create_smoke_icon(lv_obj_t *parent)
-{
-    static const lv_point_precise_t smoke_1[] = {
-        {8, 7},
-        {5, 11},
-        {8, 15},
-        {5, 19},
-    };
-    static const lv_point_precise_t smoke_2[] = {
-        {15, 5},
-        {12, 10},
-        {16, 14},
-        {13, 20},
-    };
-
-    create_line(parent, smoke_1, 4, UI_COLOR_WHITE, 2);
-    create_line(parent, smoke_2, 4, UI_COLOR_WHITE, 2);
-    create_filled_rect(parent, 5, 22, 16, 3, 1, UI_COLOR_WHITE);
-}
-
 static void create_lock_icon(lv_obj_t *parent)
 {
     static const lv_point_precise_t shackle[] = {
@@ -554,6 +510,23 @@ static void create_lock_icon(lv_obj_t *parent)
     create_filled_rect(parent, 11, 19, 2, 3, 1, UI_COLOR_BG);
 }
 
+/* Open padlock: left leg locked in, right leg lifted clear of the body. */
+static void create_open_lock_icon(lv_obj_t *parent)
+{
+    static const lv_point_precise_t shackle[] = {
+        {8, 13},
+        {8, 6},
+        {12, 3},
+        {16, 6},
+        {16, 9},
+    };
+
+    create_line(parent, shackle, 5, UI_COLOR_WHITE, 2);
+    create_filled_rect(parent, 5, 13, 14, 11, 2, UI_COLOR_WHITE);
+    create_filled_circle(parent, 10, 16, 4, UI_COLOR_BG);
+    create_filled_rect(parent, 11, 19, 2, 3, 1, UI_COLOR_BG);
+}
+
 static void create_thermo_icon(lv_obj_t *parent)
 {
     create_filled_rect(parent, 10, 5, 5, 15, 2, UI_COLOR_WHITE);
@@ -562,62 +535,58 @@ static void create_thermo_icon(lv_obj_t *parent)
 }
 
 static const unsigned char humidity_bitmap_bytes[] = {
-    0x00, 0x01, 0x80, 0x00,
-    0x00, 0x07, 0xe0, 0x00,
-    0x00, 0x07, 0xe0, 0x00,
-    0x00, 0x0f, 0xf0, 0x00,
-    0x00, 0x1f, 0xf8, 0x00,
-    0x00, 0x3f, 0xfc, 0x00,
-    0x00, 0x7f, 0xfe, 0x00,
-    0x00, 0x7f, 0xfe, 0x00,
-    0x00, 0xff, 0xff, 0x00,
-    0x01, 0xff, 0xff, 0x80,
-    0x01, 0xff, 0xff, 0x80,
-    0x03, 0xff, 0xff, 0xc0,
-    0x07, 0xff, 0xff, 0xe0,
-    0x07, 0xff, 0xff, 0xe0,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x1f, 0xff, 0xff, 0xf8,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x0f, 0xff, 0xff, 0xf0,
-    0x07, 0xff, 0xff, 0xe0,
-    0x03, 0xff, 0xff, 0xc0,
-    0x01, 0xff, 0xff, 0x80,
-    0x00, 0xff, 0xff, 0x00,
-    0x00, 0x3f, 0xfe, 0x00,
-    0x00, 0x0f, 0xf0, 0x00,
+    0x01, 0x80,
+    0x03, 0xc0,
+    0x07, 0xe0,
+    0x0f, 0xf0,
+    0x0f, 0xf0,
+    0x1f, 0xf8,
+    0x1f, 0xf8,
+    0x3f, 0xfc,
+    0x3f, 0xfc,
+    0x3f, 0xfc,
+    0x3f, 0xfc,
+    0x3f, 0xfc,
+    0x3f, 0xfc,
+    0x1f, 0xf8,
+    0x0f, 0xf0,
+    0x07, 0xe0,
 };
 
 static bool humidity_bitmap_pixel(uint8_t x, uint8_t y)
 {
-    uint8_t byte = humidity_bitmap_bytes[(uint16_t)y * 4U + (uint16_t)x / 8U];
+    uint8_t byte = humidity_bitmap_bytes[(uint16_t)y * 2U + (uint16_t)x / 8U];
     uint8_t mask = (uint8_t)(0x80U >> (x % 8U));
     return (byte & mask) != 0;
 }
 
 static void create_humidity_icon(lv_obj_t *parent)
 {
-    static const lv_point_precise_t drop[] = {
-        {12, 4},
-        {6, 14},
-        {8, 22},
-        {12, 25},
-        {16, 22},
-        {18, 14},
-        {12, 4},
-    };
+    const int32_t icon_x = 6;
+    const int32_t icon_y = 10;
 
-    create_line(parent, drop, 7, UI_COLOR_CYAN, 2);
-    create_filled_circle(parent, 9, 17, 7, UI_COLOR_CYAN);
-    create_filled_rect(parent, 9, 14, 7, 8, 1, UI_COLOR_CYAN);
+    for (uint8_t y = 0; y < 16; y++) {
+        uint8_t run_start = 0;
+        bool in_run = false;
+
+        for (uint8_t x = 0; x <= 16; x++) {
+            bool pixel = x < 16 && humidity_bitmap_pixel(x, y);
+
+            if (pixel && !in_run) {
+                run_start = x;
+                in_run = true;
+            } else if ((!pixel || x == 16) && in_run) {
+                create_filled_rect(parent,
+                                   icon_x + run_start,
+                                   icon_y + y,
+                                   (int32_t)x - run_start,
+                                   1,
+                                   0,
+                                   UI_COLOR_BLUE);
+                in_run = false;
+            }
+        }
+    }
 }
 
 static const uint8_t digit_bitmap_4x7[10][7] = {
@@ -888,38 +857,90 @@ static void draw_icon_map(lv_obj_t *parent,
     }
 }
 
-static const char *weather_sunny_16[16] = {
-    "......Y.........",
-    "..Y...Y...Y.....",
-    "...Y.....Y......",
-    "................",
-    ".....YYYY.......",
-    "....YYYYYY......",
-    "....YYYYYY......",
-    ".Y..YYYYYY..Y...",
-    "....YYYYYY......",
-    "....YYYYYY......",
-    ".....YYYY.......",
-    "................",
-    "...Y.....Y......",
-    "..Y...Y...Y.....",
-    "......Y.........",
-    "................",
+static const unsigned char weather_sunny_32[] = {
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x04, 0x01, 0x80, 0x20,
+    0x02, 0x01, 0x80, 0x40,
+    0x01, 0x01, 0x80, 0x80,
+    0x00, 0x87, 0xe1, 0x00,
+    0x00, 0x5f, 0xfa, 0x00,
+    0x00, 0x3f, 0xfc, 0x00,
+    0x00, 0x7f, 0xfe, 0x00,
+    0x00, 0x7f, 0xfe, 0x00,
+    0x00, 0xff, 0xff, 0x00,
+    0x00, 0xff, 0xff, 0x00,
+    0x7f, 0xff, 0xff, 0xfe,
+    0x7f, 0xff, 0xff, 0xfe,
+    0x00, 0xff, 0xff, 0x00,
+    0x00, 0xff, 0xff, 0x00,
+    0x00, 0x7f, 0xfe, 0x00,
+    0x00, 0x7f, 0xfe, 0x00,
+    0x00, 0x3f, 0xfc, 0x00,
+    0x00, 0x5f, 0xfa, 0x00,
+    0x00, 0x87, 0xe1, 0x00,
+    0x01, 0x01, 0x80, 0x80,
+    0x02, 0x01, 0x80, 0x40,
+    0x04, 0x01, 0x80, 0x20,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x01, 0x80, 0x00,
+    0x00, 0x00, 0x00, 0x00,
 };
 
+static bool weather_sunny_pixel(uint8_t x, uint8_t y)
+{
+    uint8_t byte = weather_sunny_32[(uint16_t)y * 4U + (uint16_t)x / 8U];
+    uint8_t mask = (uint8_t)(0x80U >> (x % 8U));
+    return (byte & mask) != 0;
+}
+
+static void draw_sunny_icon(lv_obj_t *parent)
+{
+    const int32_t ox = 1;
+    const int32_t oy = 0;
+
+    for (uint8_t y = 0; y < 32; y++) {
+        uint8_t run_start = 0;
+        bool in_run = false;
+
+        for (uint8_t x = 0; x <= 32; x++) {
+            bool pixel = x < 32 && weather_sunny_pixel(x, y);
+
+            if (pixel && !in_run) {
+                run_start = x;
+                in_run = true;
+            } else if ((!pixel || x == 32) && in_run) {
+                create_filled_rect(parent,
+                                   ox + run_start,
+                                   oy + y,
+                                   (int32_t)x - run_start,
+                                   1,
+                                   0,
+                                   UI_COLOR_ORANGE);
+                in_run = false;
+            }
+        }
+    }
+}
+
 static const char *weather_cloudy_16[16] = {
-    "...YYY..........",
-    "..YYYYY.........",
-    ".YYYYYY.........",
-    "..YYYY...WWW....",
-    "......WWWWWWW...",
-    ".....WWWWWWWWW..",
-    "...WWWWWWWWWWW..",
-    "..WWWWWWWWWWWWW.",
-    "..WWWWWWWWWWWWW.",
-    "...WWWWWWWWWWW..",
-    ".....WWWWWWWW...",
     "................",
+    "......YYYY......",
+    ".....YYYYYY.....",
+    "....YYYYYYYY....",
+    ".....YYYY.WWW...",
+    ".......WWWWWWW..",
+    "......WWWWWWWWW.",
+    "....WWWWWWWWWWW.",
+    "...WWWWWWWWWWWWW",
+    "...WWWWWWWWWWWWW",
+    "....WWWWWWWWWWW.",
+    "......WWWWWWWW..",
     "................",
     "................",
     "................",
@@ -929,17 +950,17 @@ static const char *weather_cloudy_16[16] = {
 static const char *weather_overcast_16[16] = {
     "................",
     "................",
-    ".....GGGG.......",
-    "...GGGGGGGG.....",
-    "..GGGGGGGGGG....",
-    ".GGGGGGGGGGGG...",
-    ".GGGGGGGGGGGGG..",
+    "................",
+    "......GGGG......",
+    "....GGGGGGGG....",
+    "...GGGGGGGGGG...",
+    "..GGGGGGGGGGGG..",
+    ".GGGGGGGGGGGGGG.",
+    ".GGGGGGGGGGGGGG.",
     "..GGGGGGGGGGGG..",
     "...GGGGGGGGGG...",
-    ".....GGGGGG.....",
-    "................",
-    "................",
-    "................",
+    "....GGGGGGGG....",
+    "......GGGG......",
     "................",
     "................",
     "................",
@@ -947,38 +968,38 @@ static const char *weather_overcast_16[16] = {
 
 static const char *weather_rain_16[16] = {
     "................",
-    ".....WWWW.......",
-    "...WWWWWWWW.....",
-    "..WWWWWWWWWW....",
-    ".WWWWWWWWWWWW...",
-    ".WWWWWWWWWWWWW..",
+    "................",
+    "......WWWW......",
+    "....WWWWWWWW....",
+    "...WWWWWWWWWW...",
+    "..WWWWWWWWWWWW..",
+    ".WWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWW.",
     "..WWWWWWWWWWWW..",
     "...WWWWWWWWWW...",
     "................",
-    "...B....B....B..",
-    "..B....B....B...",
-    "...B....B....B..",
-    "..B....B....B...",
-    "................",
-    "................",
+    "...B...B...B....",
+    "....B...B...B...",
+    "...B...B...B....",
+    "....B...B...B...",
     "................",
 };
 
 static const char *weather_snow_16[16] = {
     "................",
-    ".....WWWW.......",
-    "...WWWWWWWW.....",
-    "..WWWWWWWWWW....",
-    ".WWWWWWWWWWWW...",
-    ".WWWWWWWWWWWWW..",
+    "................",
+    "......WWWW......",
+    "....WWWWWWWW....",
+    "...WWWWWWWWWW...",
+    "..WWWWWWWWWWWW..",
+    ".WWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWW.",
     "..WWWWWWWWWWWW..",
     "...WWWWWWWWWW...",
     "................",
-    "...C....C....C..",
-    "..CCC..CCC..CCC.",
-    "...C....C....C..",
-    "................",
-    "................",
+    "...C...C...C....",
+    "..CCC.CCC.CCC...",
+    "...C...C...C....",
     "................",
     "................",
 };
@@ -987,7 +1008,7 @@ static void draw_weather_icon(lv_obj_t *parent, ui_weather_t weather)
 {
     switch (weather) {
     case UI_WEATHER_SUNNY:
-        draw_icon_map(parent, weather_sunny_16, 1, 0, 2);
+        draw_sunny_icon(parent);
         break;
 
     case UI_WEATHER_CLOUDY:
@@ -1456,7 +1477,20 @@ static void refresh_alarm(void)
     uint8_t minute = 0;
 
     if (clock_alarm_get_next(&hour, &minute, NULL)) {
-        snprintf(buf, sizeof(buf), "%u:%02u", hour, minute);
+        if (g_data.use_24h) {
+            snprintf(buf, sizeof(buf), "%u:%02u", hour, minute);
+        } else {
+            uint8_t display_hour = (uint8_t)(hour % 12);
+            if (display_hour == 0) {
+                display_hour = 12;
+            }
+            snprintf(buf,
+                     sizeof(buf),
+                     "%s %u:%02u",
+                     hour < 12 ? "AM" : "PM",
+                     display_hour,
+                     minute);
+        }
     } else {
         snprintf(buf, sizeof(buf), "--:--");
     }
@@ -1464,42 +1498,42 @@ static void refresh_alarm(void)
     set_label_text(g_ui.alarm_label, buf);
 }
 
-static void refresh_unread(void)
-{
-    char buf[24];
-
-    if (g_data.unread_count > 99) {
-        snprintf(buf, sizeof(buf), "99+");
-    } else {
-        snprintf(buf, sizeof(buf), "%u", g_data.unread_count);
-    }
-
-    set_label_text(g_ui.unread_label, buf);
-}
-
-static void refresh_smoke(void)
-{
-    char buf[24];
-
-    snprintf(buf, sizeof(buf), "%u", g_data.smoke_value);
-
-    set_label_text(g_ui.smoke_label, buf);
-}
-
 static void refresh_lock(void)
 {
-    if (g_data.unlocked) {
-        set_label_text(g_ui.lock_label, "\xE5\xBC\x80");
+    bool unlocked = app_security_is_unlocked();
+
+    g_data.unlocked = unlocked;
+    if (unlocked) {
+        /* 已解锁 */
+        set_label_text(g_ui.lock_label, "\xE5\xB7\xB2\xE8\xA7\xA3\xE9\x94\x81");
     } else {
-        set_label_text(g_ui.lock_label, "\xE9\x94\x81");
+        /* 未解锁 */
+        set_label_text(g_ui.lock_label, "\xE6\x9C\xAA\xE8\xA7\xA3\xE9\x94\x81");
     }
+
+    if (g_ui.lock_icon_box == NULL || !lv_obj_is_valid(g_ui.lock_icon_box)) {
+        return;
+    }
+
+    if (g_ui.lock_icon_drawn && g_ui.lock_icon_unlocked == unlocked) {
+        return;
+    }
+
+    lv_obj_clean(g_ui.lock_icon_box);
+    if (unlocked) {
+        create_open_lock_icon(g_ui.lock_icon_box);
+    } else {
+        create_lock_icon(g_ui.lock_icon_box);
+    }
+    g_ui.lock_icon_unlocked = unlocked;
+    g_ui.lock_icon_drawn = true;
 }
 
 static void refresh_temperature(void)
 {
     char buf[24];
 
-    snprintf(buf, sizeof(buf), "%dC", g_data.temperature);
+    snprintf(buf, sizeof(buf), "%d\xC2\xB0""C", g_data.temperature);
     set_label_text(g_ui.temperature_label, buf);
 }
 
@@ -1528,20 +1562,67 @@ static void refresh_event_ticker(void)
 {
     char text[256];
     size_t len = ui_events_build_tomorrow_ticker(g_data.date_text, text, sizeof(text));
+    const char *show;
+    const char *cur;
+    lv_point_t size;
+    int32_t area_w;
+    lv_label_long_mode_t mode;
+    lv_label_long_mode_t cur_mode;
 
-    if (g_ui.event_ticker_label == NULL || g_ui.event_icon_box == NULL) {
+    if (g_ui.event_box == NULL || g_ui.event_ticker_label == NULL) {
         return;
     }
 
     if (len == 0) {
-        lv_obj_add_flag(g_ui.event_ticker_label, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(g_ui.event_icon_box, LV_OBJ_FLAG_HIDDEN);
+        /* 明日无事 */
+        show = "\xE6\x98\x8E\xE6\x97\xA5\xE6\x97\xA0\xE4\xBA\x8B";
+    } else {
+        show = text;
+    }
+
+    /*
+     * Clock timer refreshes every 1s. Re-setting long_mode deletes the
+     * scroll anim and resets offset to 0, so only update when text changes.
+     */
+    cur = lv_label_get_text(g_ui.event_ticker_label);
+    if (cur != NULL && strcmp(cur, show) == 0) {
         return;
     }
 
-    lv_label_set_text(g_ui.event_ticker_label, text);
+    lv_label_set_text(g_ui.event_ticker_label, show);
     lv_obj_remove_flag(g_ui.event_ticker_label, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(g_ui.event_icon_box, LV_OBJ_FLAG_HIDDEN);
+
+    /* Single-line width; scroll horizontally only when text overflows. */
+    lv_text_get_size(&size,
+                     show,
+                     UI_CLOCK_FONT_NORMAL,
+                     0,
+                     0,
+                     LV_COORD_MAX,
+                     LV_TEXT_FLAG_NONE);
+    area_w = lv_obj_get_content_width(g_ui.event_ticker_label);
+    if (area_w <= 0) {
+        area_w = 224;
+    }
+
+    if (size.x > area_w) {
+        /* ~20 px/s; avoid lv_anim_speed*() — its max duration is capped at 10s. */
+        uint32_t ms = (uint32_t)((size.x * 1000) / 20);
+        if (ms < 5000U) {
+            ms = 5000U;
+        } else if (ms > 45000U) {
+            ms = 45000U;
+        }
+        lv_obj_set_style_anim_duration(g_ui.event_ticker_label, ms, 0);
+        mode = LV_LABEL_LONG_SCROLL_CIRCULAR;
+    } else {
+        mode = LV_LABEL_LONG_CLIP;
+    }
+
+    cur_mode = lv_label_get_long_mode(g_ui.event_ticker_label);
+    if (cur_mode != mode) {
+        lv_label_set_long_mode(g_ui.event_ticker_label, mode);
+    }
 }
 
 static void ui_clock_refresh_no_lock(void)
@@ -1565,8 +1646,6 @@ static void ui_clock_refresh_no_lock(void)
 
     refresh_time();
     refresh_alarm();
-    refresh_unread();
-    refresh_smoke();
     refresh_lock();
     refresh_temperature();
     refresh_humidity();
@@ -1590,16 +1669,81 @@ static void ui_clock_open_menu_async(void *user_data)
     ui_menu_create();
 }
 
+static void ui_clock_open_lock_async(void *user_data)
+{
+    (void)user_data;
+    g_clock_screen_active = false;
+    g_ui.root = NULL;
+    ui_lock_create();
+}
+
+static void ui_clock_alert_hide_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (g_ui.alert_label != NULL && lv_obj_is_valid(g_ui.alert_label)) {
+        lv_obj_add_flag(g_ui.alert_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ui.alert_timer != NULL) {
+        lv_timer_delete(g_ui.alert_timer);
+        g_ui.alert_timer = NULL;
+    }
+}
+
+static void ui_clock_show_menu_alert(void)
+{
+    if (g_ui.alert_label == NULL || !lv_obj_is_valid(g_ui.alert_label)) {
+        return;
+    }
+
+    lv_obj_remove_flag(g_ui.alert_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(g_ui.alert_label);
+    lv_obj_invalidate(g_ui.alert_label);
+
+    if (g_ui.alert_timer != NULL) {
+        lv_timer_delete(g_ui.alert_timer);
+        g_ui.alert_timer = NULL;
+    }
+    g_ui.alert_timer = lv_timer_create(ui_clock_alert_hide_cb, UI_CLOCK_ALERT_MS, NULL);
+    lv_timer_set_repeat_count(g_ui.alert_timer, 1);
+}
+
 static void ui_clock_menu_clicked(lv_event_t *e)
 {
-    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
-        if (g_ui.timer != NULL) {
-            lv_timer_delete(g_ui.timer);
-            g_ui.timer = NULL;
-        }
-
-        lv_async_call(ui_clock_open_menu_async, NULL);
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
     }
+
+    if (!app_security_is_unlocked()) {
+        ui_clock_show_menu_alert();
+        return;
+    }
+
+    if (g_ui.timer != NULL) {
+        lv_timer_delete(g_ui.timer);
+        g_ui.timer = NULL;
+    }
+
+    lv_async_call(ui_clock_open_menu_async, NULL);
+}
+
+static void ui_clock_lock_btn_clicked(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+
+    if (app_security_is_unlocked()) {
+        (void)app_security_lock();
+        refresh_lock();
+        return;
+    }
+
+    if (g_ui.timer != NULL) {
+        lv_timer_delete(g_ui.timer);
+        g_ui.timer = NULL;
+    }
+
+    lv_async_call(ui_clock_open_lock_async, NULL);
 }
 
 void ui_clock_create(lv_obj_t *parent)
@@ -1611,6 +1755,11 @@ void ui_clock_create(lv_obj_t *parent)
     if (g_ui.timer != NULL) {
         lv_timer_delete(g_ui.timer);
         g_ui.timer = NULL;
+    }
+
+    if (g_ui.alert_timer != NULL) {
+        lv_timer_delete(g_ui.alert_timer);
+        g_ui.alert_timer = NULL;
     }
 
     if (g_ui.root != NULL && lv_obj_is_valid(g_ui.root)) {
@@ -1626,57 +1775,60 @@ void ui_clock_create(lv_obj_t *parent)
     lv_obj_set_style_bg_color(parent, UI_COLOR_BG, 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
+    /* Status bar (WiFi / BT / alarm / lock) | content separator */
+    {
+        static const lv_point_precise_t sep[] = {
+            {0, 34}, {320, 34},
+        };
+        create_line(parent, sep, 2, UI_COLOR_WHITE, 2);
+    }
+
     lv_obj_t *wifi_area = create_area(parent, 4, 4, 28, 28);
-    set_panel_border(wifi_area);
     g_ui.wifi_icon = create_wifi_icon(wifi_area);
     create_cross_lines(wifi_area, &g_ui.wifi_cross_1, &g_ui.wifi_cross_2);
 
     lv_obj_t *bt_area = create_area(parent, 36, 4, 28, 28);
-    set_panel_border(bt_area);
     g_ui.bt_icon = create_bluetooth_icon(bt_area);
     create_cross_lines(bt_area, &g_ui.bt_cross_1, &g_ui.bt_cross_2);
 
-    lv_obj_t *alarm_area = create_area(parent, 68, 4, 96, 28);
-    set_panel_border(alarm_area);
+    lv_obj_t *alarm_area = create_area(parent, 68, 4, 128, 28);
     create_alarm_icon(alarm_area);
-    lv_obj_t *alarm_text_area = create_area(alarm_area, 24, 0, 72, 28);
+    lv_obj_t *alarm_text_area = create_area(alarm_area, 24, 0, 104, 28);
     g_ui.alarm_label = create_label(alarm_text_area,
                                     UI_CLOCK_FONT_NORMAL,
                                     LV_TEXT_ALIGN_CENTER);
 
-    lv_obj_t *unread_area = create_area(parent, 168, 4, 44, 28);
-    set_panel_border(unread_area);
-    create_message_icon(unread_area);
-    lv_obj_t *unread_text_area = create_area(unread_area, 24, 0, 20, 28);
-    g_ui.unread_label = create_label(unread_text_area,
-                                     UI_CLOCK_FONT_NORMAL,
-                                     LV_TEXT_ALIGN_CENTER);
-
-    lv_obj_t *smoke_area = create_area(parent, 216, 4, 48, 28);
-    set_panel_border(smoke_area);
-    create_smoke_icon(smoke_area);
-    lv_obj_t *smoke_text_area = create_area(smoke_area, 24, 0, 24, 28);
-    g_ui.smoke_label = create_label(smoke_text_area,
-                                    UI_CLOCK_FONT_NORMAL,
-                                    LV_TEXT_ALIGN_CENTER);
-
-    lv_obj_t *lock_area = create_area(parent, 268, 4, 48, 28);
-    set_panel_border(lock_area);
-    create_lock_icon(lock_area);
-    lv_obj_t *lock_text_area = create_area(lock_area, 24, 0, 24, 28);
+    lv_obj_t *lock_area = create_area(parent, 204, 4, 92, 28);
+    g_ui.lock_icon_box = create_area(lock_area, 0, 0, 24, 28);
+    g_ui.lock_icon_drawn = false;
+    g_ui.lock_icon_unlocked = false;
+    create_lock_icon(g_ui.lock_icon_box);
+    lv_obj_t *lock_text_area = create_area(lock_area, 24, 0, 68, 28);
     g_ui.lock_label = create_label(lock_text_area,
                                    UI_CLOCK_FONT_NORMAL,
                                    LV_TEXT_ALIGN_CENTER);
 
+    /* Top-right of status bar; avoid create_label() CENTER align (was off-screen). */
+    g_ui.alert_label = lv_label_create(parent);
+    lv_obj_set_align(g_ui.alert_label, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(g_ui.alert_label, 298, 2);
+    lv_obj_set_size(g_ui.alert_label, 22, 30);
+    lv_obj_clear_flag(g_ui.alert_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_long_mode(g_ui.alert_label, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(g_ui.alert_label, UI_CLOCK_FONT_NORMAL, 0);
+    lv_obj_set_style_text_color(g_ui.alert_label, UI_COLOR_RED, 0);
+    lv_obj_set_style_text_align(g_ui.alert_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(g_ui.alert_label, "!");
+    lv_obj_add_flag(g_ui.alert_label, LV_OBJ_FLAG_HIDDEN);
+    g_ui.alert_timer = NULL;
+
     g_ui.weekday_box = create_area(parent, 148, 168, 60, 32);
-    set_panel_border(g_ui.weekday_box);
     g_ui.weekday_label = create_label(g_ui.weekday_box,
                                       UI_CLOCK_FONT_NORMAL,
                                       LV_TEXT_ALIGN_CENTER);
     g_ui.weekday_drawn = 0xFF;
 
     lv_obj_t *weather_area = create_area(parent, 244, 124, 72, 36);
-    set_panel_border(weather_area);
 
     g_ui.weather_icon_box = create_area(weather_area, 0, 2, 34, 32);
     g_ui.weather_drawn = 0xFF;
@@ -1687,17 +1839,34 @@ void ui_clock_create(lv_obj_t *parent)
                                            LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *solar_area = create_area(parent, 148, 204, 60, 32);
-    set_panel_border(solar_area);
     g_ui.solar_term_label = create_label(solar_area,
                                          UI_CLOCK_FONT_NORMAL,
                                          LV_TEXT_ALIGN_CENTER);
 
-    lv_obj_t *time_area = create_area(parent, 4, 36, 236, 128);
-    set_panel_border(time_area);
+    /* Event ticker: below status separator, above clock; stop before temp column. */
+    g_ui.event_box = create_area(parent, 4, 36, 236, 30);
+    lv_obj_set_style_border_width(g_ui.event_box, 2, 0);
+    lv_obj_set_style_border_color(g_ui.event_box, UI_COLOR_WHITE, 0);
+    lv_obj_set_style_border_opa(g_ui.event_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_ui.event_box, 0, 0);
+    lv_obj_set_style_pad_left(g_ui.event_box, 4, 0);
+    lv_obj_set_style_pad_right(g_ui.event_box, 4, 0);
+    lv_obj_set_style_pad_top(g_ui.event_box, 1, 0);
+    lv_obj_set_style_pad_bottom(g_ui.event_box, 1, 0);
+    lv_obj_set_style_clip_corner(g_ui.event_box, true, 0);
+    g_ui.event_icon_box = NULL;
+    g_ui.event_ticker_label = create_label(g_ui.event_box, UI_CLOCK_FONT_NORMAL, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_width(g_ui.event_ticker_label, 224);
+    lv_obj_set_height(g_ui.event_ticker_label, lv_font_get_line_height(UI_CLOCK_FONT_NORMAL));
+    lv_obj_align(g_ui.event_ticker_label, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_label_set_long_mode(g_ui.event_ticker_label, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_anim_duration(g_ui.event_ticker_label, 10000, 0);
+
+    /* Width stops before format_area (x=200) so seconds are not covered. */
+    lv_obj_t *time_area = create_area(parent, 4, 68, 192, 96);
     g_ui.time_box = time_area;
 
     lv_obj_t *temp_area = create_area(parent, 244, 40, 72, 36);
-    set_panel_border(temp_area);
     create_thermo_icon(temp_area);
     lv_obj_t *temp_text_area = create_area(temp_area, 24, 0, 48, 36);
     g_ui.temperature_label = create_label(temp_text_area,
@@ -1705,49 +1874,35 @@ void ui_clock_create(lv_obj_t *parent)
                                           LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *humidity_area = create_area(parent, 244, 82, 72, 36);
-    set_panel_border(humidity_area);
     create_humidity_icon(humidity_area);
-    lv_obj_t *humidity_text_area = create_area(humidity_area, 30, 0, 40, 36);
+    lv_obj_t *humidity_text_area = create_area(humidity_area, 24, 0, 48, 36);
     g_ui.humidity_label = create_label(humidity_text_area,
                                        UI_CLOCK_FONT_SMALL,
                                        LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *format_area = create_area(parent, 200, 128, 40, 36);
-    set_panel_border(format_area);
     g_ui.format_label = create_label(format_area,
                                      UI_CLOCK_FONT_SMALL,
                                      LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *date_area = create_area(parent, 4, 168, 140, 32);
-    set_panel_border(date_area);
     g_ui.date_label = create_label(date_area,
                                    UI_CLOCK_FONT_NORMAL,
                                    LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *lunar_area = create_area(parent, 4, 204, 140, 32);
-    set_panel_border(lunar_area);
     g_ui.lunar_date_label = create_label(lunar_area,
                                          UI_CLOCK_FONT_NORMAL,
                                          LV_TEXT_ALIGN_CENTER);
 
-    g_ui.event_box = create_area(parent, 212, 168, 68, 68);
-    set_panel_border(g_ui.event_box);
-    g_ui.event_icon_box = create_area(g_ui.event_box, 0, 0, 68, 68);
-    create_event_icon(g_ui.event_icon_box);
-    g_ui.event_ticker_label = create_label(g_ui.event_box, UI_CLOCK_FONT_NORMAL, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(g_ui.event_ticker_label, 4, 8);
-    lv_obj_set_size(g_ui.event_ticker_label, 60, 52);
-    lv_label_set_long_mode(g_ui.event_ticker_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_anim_duration(g_ui.event_ticker_label, 6000, 0);
-    lv_obj_add_flag(g_ui.event_ticker_label, LV_OBJ_FLAG_HIDDEN);
-
-    lv_obj_t *settings_box = create_area(parent, 284, 168, 32, 32);
-    lv_obj_set_style_border_width(settings_box, 1, 0);
-    lv_obj_set_style_border_color(settings_box, UI_COLOR_WHITE, 0);
-    lv_obj_set_style_border_opa(settings_box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(settings_box, 6, 0);
-    lv_obj_add_flag(settings_box, LV_OBJ_FLAG_CLICKABLE);
-    create_settings_icon(settings_box);
+    g_ui.lock_btn = create_area(parent, 284, 168, 32, 32);
+    lv_obj_set_style_border_width(g_ui.lock_btn, 1, 0);
+    lv_obj_set_style_border_color(g_ui.lock_btn, UI_COLOR_WHITE, 0);
+    lv_obj_set_style_border_opa(g_ui.lock_btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_ui.lock_btn, 6, 0);
+    lv_obj_add_flag(g_ui.lock_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_ui.lock_btn, ui_clock_lock_btn_clicked, LV_EVENT_CLICKED, NULL);
+    create_lock_icon(g_ui.lock_btn);
 
     g_ui.menu_box = create_area(parent, 284, 204, 32, 32);
     lv_obj_set_style_border_width(g_ui.menu_box, 1, 0);
@@ -1809,17 +1964,7 @@ static void ui_clock_apply_data(const ui_clock_data_t *data)
 
     g_data.use_24h = data->use_24h;
 
-    g_data.hour = data->hour;
-    g_data.minute = data->minute;
-    g_data.second = data->second;
-
     g_data.sync_from_system_time = data->sync_from_system_time;
-
-    if (g_data.sync_from_system_time) {
-        g_manual_time_tick_valid = false;
-    } else {
-        reset_manual_time_tick();
-    }
 
     copy_text(g_data.weekday,
               sizeof(g_data.weekday),
@@ -1841,7 +1986,18 @@ static void ui_clock_apply_data(const ui_clock_data_t *data)
               sizeof(g_data.lunar_date_text),
               data->lunar_date_text);
 
-    update_lunar_from_date();
+    if (g_data.sync_from_system_time) {
+        /* Keep wall-clock ownership in refresh_time_from_system().
+         * Callers that only update smoke/temp/etc. must not freeze the
+         * fallback tick by rewriting hour/minute/second snapshots. */
+        refresh_time_from_system();
+    } else {
+        g_data.hour = data->hour;
+        g_data.minute = data->minute;
+        g_data.second = data->second;
+        reset_manual_time_tick();
+        update_lunar_from_date();
+    }
 }
 
 void ui_clock_set_data_silent(const ui_clock_data_t *data)
@@ -1894,6 +2050,11 @@ void ui_clock_update(void)
         ui_clock_refresh_no_lock();
         lvgl_port_unlock();
     }
+}
+
+bool ui_clock_is_active(void)
+{
+    return g_clock_screen_active;
 }
 
 

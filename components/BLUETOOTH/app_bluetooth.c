@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "app_control.h"
+#include "app_security.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "clock.h"
@@ -25,6 +26,10 @@
 #define APP_BLE_COMMAND_CHAR_UUID   0xFF02
 #define APP_BLE_HANDLE_COUNT        6
 #define APP_BLE_COMMAND_TASK_STACK  4096
+#define APP_BLE_STATUS_JSON_MAX_LEN 1024
+#define APP_BLE_ALARMS_JSON_MAX_LEN 512
+#define APP_BLE_COMMAND_RESPONSE_JSON_MAX_LEN 256
+#define APP_BLE_LOCAL_MTU           512
 
 static const char *TAG = "APP_BLE";
 static bool g_ble_initialized;
@@ -33,6 +38,8 @@ static uint16_t g_conn_id = APP_BLE_CONN_ID_INVALID;
 static uint16_t g_service_handle;
 static uint16_t g_status_char_handle;
 static uint16_t g_command_char_handle;
+static char g_ble_status_json[APP_BLE_STATUS_JSON_MAX_LEN];
+static char g_ble_alarms_json[APP_BLE_ALARMS_JSON_MAX_LEN];
 static esp_attr_control_t g_char_control = {
     .auto_rsp = ESP_GATT_RSP_BY_APP,
 };
@@ -108,6 +115,8 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
     unsigned year = 2026;
     unsigned month = 1;
     unsigned day = 1;
+    char *alarms_json = g_ble_alarms_json;
+    size_t alarms_used = 0;
 
     if (buffer == NULL || buffer_size == 0) {
         return ESP_ERR_INVALID_ARG;
@@ -117,13 +126,49 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
     clock_alarm_get(&data.alarm_hour, &data.alarm_minute, &data.alarm_enabled);
     (void)sscanf(data.date_text, "%u-%u-%u", &year, &month, &day);
 
+    app_security_status_t security;
+    app_security_get_status(&security);
+    bool magnet_present = app_security_magnet_is_present();
+
+    alarms_used = (size_t)snprintf(alarms_json, APP_BLE_ALARMS_JSON_MAX_LEN, "[");
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX && alarms_used < APP_BLE_ALARMS_JSON_MAX_LEN; i++) {
+        uint8_t hour = 0;
+        uint8_t minute = 0;
+        bool enabled = false;
+        uint16_t track = clock_alarm_get_track_at(i);
+        clock_alarm_get_at(i, &hour, &minute, &enabled);
+        int item_written = snprintf(alarms_json + alarms_used,
+                                    APP_BLE_ALARMS_JSON_MAX_LEN - alarms_used,
+                                    "%s{\"index\":%u,\"enabled\":%s,\"hour\":%u,\"minute\":%u,\"track\":%u}",
+                                    i == 0 ? "" : ",",
+                                    i,
+                                    enabled ? "true" : "false",
+                                    hour,
+                                    minute,
+                                    track);
+        if (item_written < 0 || (size_t)item_written >= APP_BLE_ALARMS_JSON_MAX_LEN - alarms_used) {
+            return ESP_ERR_NO_MEM;
+        }
+        alarms_used += (size_t)item_written;
+    }
+    if (alarms_used + 2 > APP_BLE_ALARMS_JSON_MAX_LEN) {
+        return ESP_ERR_NO_MEM;
+    }
+    snprintf(alarms_json + alarms_used, APP_BLE_ALARMS_JSON_MAX_LEN - alarms_used, "]");
+
     int written = snprintf(buffer,
                            buffer_size,
                            "{\"ok\":true,"
+                           "\"temperature_c\":%d,"
+                           "\"humidity_percent\":%u,"
                            "\"time\":{\"year\":%u,\"month\":%u,\"day\":%u,\"hour\":%u,\"minute\":%u,\"second\":%u,\"use_24h\":%s},"
                            "\"alarm\":{\"enabled\":%s,\"hour\":%u,\"minute\":%u},"
+                           "\"alarms\":%s,"
+                           "\"security\":{\"unlocked\":%s,\"magnet_present\":%s,\"armed\":%s},"
                            "\"status\":{\"bluetooth_connected\":%s,\"wifi_connected\":%s}"
                            "}",
+                           data.temperature,
+                           data.humidity,
                            year,
                            month,
                            day,
@@ -134,6 +179,10 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
                            data.alarm_enabled ? "true" : "false",
                            data.alarm_hour,
                            data.alarm_minute,
+                           alarms_json,
+                           security.user_unlocked ? "true" : "false",
+                           magnet_present ? "true" : "false",
+                           security.armed ? "true" : "false",
                            data.bluetooth_connected ? "true" : "false",
                            data.wifi_connected ? "true" : "false");
 
@@ -148,7 +197,10 @@ static void app_ble_send_read_response(esp_gatt_if_t gatts_if,
                                        const char *text)
 {
     esp_gatt_rsp_t rsp;
-    size_t len = text != NULL ? strlen(text) : 0;
+    size_t total = text != NULL ? strlen(text) : 0;
+    size_t offset = (size_t)param->read.offset;
+    size_t remaining = offset < total ? total - offset : 0;
+    size_t len = remaining;
 
     if (len > ESP_GATT_MAX_ATTR_LEN) {
         len = ESP_GATT_MAX_ATTR_LEN;
@@ -156,9 +208,10 @@ static void app_ble_send_read_response(esp_gatt_if_t gatts_if,
 
     memset(&rsp, 0, sizeof(rsp));
     rsp.attr_value.handle = param->read.handle;
+    rsp.attr_value.offset = (uint16_t)offset;
     rsp.attr_value.len = (uint16_t)len;
     if (len > 0) {
-        memcpy(rsp.attr_value.value, text, len);
+        memcpy(rsp.attr_value.value, text + offset, len);
     }
 
     esp_ble_gatts_send_response(gatts_if,
@@ -171,7 +224,7 @@ static void app_ble_send_read_response(esp_gatt_if_t gatts_if,
 static void app_ble_command_task(void *arg)
 {
     char *command = (char *)arg;
-    char response[APP_CONTROL_STATUS_JSON_MAX_LEN];
+    char response[APP_BLE_COMMAND_RESPONSE_JSON_MAX_LEN];
 
     if (command == NULL) {
         vTaskDelete(NULL);
@@ -219,7 +272,7 @@ static void app_ble_gatts_cb(esp_gatts_cb_event_t event,
             .uuid.uuid16 = APP_BLE_STATUS_CHAR_UUID,
         };
         esp_attr_value_t status_value = {
-            .attr_max_len = APP_CONTROL_STATUS_JSON_MAX_LEN,
+            .attr_max_len = APP_BLE_STATUS_JSON_MAX_LEN,
             .attr_len = 2,
             .attr_value = (uint8_t *)"{}",
         };
@@ -276,11 +329,10 @@ static void app_ble_gatts_cb(esp_gatts_cb_event_t event,
 
     case ESP_GATTS_READ_EVT:
         if (param->read.handle == g_status_char_handle) {
-            char status[APP_CONTROL_STATUS_JSON_MAX_LEN];
-            if (app_ble_get_status_json(status, sizeof(status)) != ESP_OK) {
-                snprintf(status, sizeof(status), "{\"ok\":false}");
+            if (app_ble_get_status_json(g_ble_status_json, sizeof(g_ble_status_json)) != ESP_OK) {
+                snprintf(g_ble_status_json, sizeof(g_ble_status_json), "{\"ok\":false}");
             }
-            app_ble_send_read_response(gatts_if, param, status);
+            app_ble_send_read_response(gatts_if, param, g_ble_status_json);
         } else {
             app_ble_send_read_response(gatts_if, param, "{}");
         }
@@ -350,6 +402,10 @@ esp_err_t app_bluetooth_init_ble(void)
     ESP_RETURN_ON_ERROR(esp_bt_controller_enable(ESP_BT_MODE_BLE), TAG, "enable ble controller failed");
     ESP_RETURN_ON_ERROR(esp_bluedroid_init(), TAG, "init bluedroid failed");
     ESP_RETURN_ON_ERROR(esp_bluedroid_enable(), TAG, "enable bluedroid failed");
+    esp_err_t mtu_ret = esp_ble_gatt_set_local_mtu(APP_BLE_LOCAL_MTU);
+    if (mtu_ret != ESP_OK) {
+        ESP_LOGW(TAG, "set local mtu failed: %s", esp_err_to_name(mtu_ret));
+    }
     esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
     esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
     ESP_RETURN_ON_ERROR(esp_ble_gap_register_callback(app_ble_gap_cb), TAG, "register gap callback failed");

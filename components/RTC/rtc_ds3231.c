@@ -22,6 +22,61 @@
 static const char *TAG = "RTC_DS3231";
 static bool s_rtc_inited = false;
 
+static int ds3231_build_month(const char *month)
+{
+    static const char *names[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+
+    for (int i = 0; i < 12; i++) {
+        if (strncmp(month, names[i], 3) == 0) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+static esp_err_t ds3231_set_build_time(void)
+{
+    char month[4] = {0};
+    int day = 1;
+    int year = DS3231_MIN_VALID_YEAR;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    struct tm build_time = {0};
+
+    if (sscanf(__DATE__, "%3s %d %d", month, &day, &year) != 3 ||
+        sscanf(__TIME__, "%d:%d:%d", &hour, &minute, &second) != 3) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    build_time.tm_year = year - 1900;
+    build_time.tm_mon = ds3231_build_month(month);
+    build_time.tm_mday = day;
+    build_time.tm_hour = hour;
+    build_time.tm_min = minute;
+    build_time.tm_sec = second;
+    build_time.tm_isdst = -1;
+
+    setenv("TZ", "CST-8", 1);
+    tzset();
+    if (mktime(&build_time) < 0) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    ESP_LOGW(TAG,
+             "RTC has no trusted time; initializing from firmware build: %04d-%02d-%02d %02d:%02d:%02d",
+             year,
+             build_time.tm_mon + 1,
+             day,
+             hour,
+             minute,
+             second);
+    return rtc_ds3231_set_time(&build_time);
+}
+
 static uint8_t bcd_to_dec(uint8_t value)
 {
     return ((value >> 4) * 10) + (value & 0x0F);
@@ -225,7 +280,13 @@ esp_err_t rtc_ds3231_sync_system_time(void)
     time_t epoch = 0;
     struct timeval now = {0};
 
-    ESP_RETURN_ON_ERROR(rtc_ds3231_get_time(&rtc_time), TAG, "read rtc time failed");
+    esp_err_t ret = rtc_ds3231_get_time(&rtc_time);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        ESP_RETURN_ON_ERROR(ds3231_set_build_time(), TAG, "initialize rtc time failed");
+        ESP_RETURN_ON_ERROR(rtc_ds3231_get_time(&rtc_time), TAG, "read initialized rtc time failed");
+    } else {
+        ESP_RETURN_ON_ERROR(ret, TAG, "read rtc time failed");
+    }
 
     setenv("TZ", "CST-8", 1);
     tzset();

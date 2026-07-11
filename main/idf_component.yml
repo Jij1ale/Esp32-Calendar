@@ -1,1 +1,10 @@
-dependencies: {}
+dependencies:
+  espressif/esp-dsp:
+    version: "1.8.0"
+    override_path: "../managed_components/espressif__esp-dsp"
+  espressif/dl_fft:
+    version: "0.6.0"
+    override_path: "../managed_components/espressif__dl_fft"
+  espressif/cjson:
+    version: "1.7.19"
+    override_path: "../managed_components/espressif__cjson"

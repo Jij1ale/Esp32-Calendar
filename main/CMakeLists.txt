@@ -17,4 +17,5 @@ idf_component_register(SRCS
                         SMOKE
                         SECURITY
                         MICROPHONE
+                        VOICE
                     )

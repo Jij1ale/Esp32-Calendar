@@ -76,3 +76,4 @@ source "E:/ESP32/Espressif/frameworks/esp-idf-v5.4/components/wifi_provisioning/
 source "E:/ESP32/Hardware/components/cmake_utilities/Kconfig"
 source "E:/ESP32/Hardware/components/esp_lvgl_port/Kconfig"
 source "E:/ESP32/Hardware/components/lvgl/Kconfig"
+source "E:/ESP32/Hardware/managed_components/espressif__esp-dsp/Kconfig"

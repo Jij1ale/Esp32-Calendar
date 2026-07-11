@@ -5,6 +5,30 @@ dependencies:
       path: E:\ESP32\Hardware\components\cmake_utilities
       type: local
     version: 0.5.3
+  espressif/cjson:
+    dependencies:
+    - name: idf
+      version: '>=5.0'
+    source:
+      path: E:\ESP32\Hardware\managed_components\espressif__cjson
+      type: local
+    version: 1.7.19
+  espressif/dl_fft:
+    dependencies:
+    - name: idf
+      version: '>=5.0'
+    source:
+      path: E:\ESP32\Hardware\managed_components\espressif__dl_fft
+      type: local
+    version: 0.6.0
+  espressif/esp-dsp:
+    dependencies:
+    - name: idf
+      version: '>=4.2'
+    source:
+      path: E:\ESP32\Hardware\managed_components\espressif__esp-dsp
+      type: local
+    version: '*'
   idf:
     source:
       type: idf
@@ -17,8 +41,11 @@ dependencies:
     version: '*'
 direct_dependencies:
 - cmake_utilities
+- espressif/cjson
+- espressif/dl_fft
+- espressif/esp-dsp
 - idf
 - lvgl/lvgl
-manifest_hash: 077a0bb1672ddf53c0e75f6a9d17fdd7e9438840108684357b04cc063131bfa5
+manifest_hash: 0188d510298556996b6c4abebfe070c3bdf90c586d9466ff3040f4211afa4acb
 target: esp32s3
 version: 2.0.0

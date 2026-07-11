@@ -1,0 +1,3 @@
+# Offline voice (esp-sr WakeNet + MultiNet5)
+CONFIG_SR_WN_WN9_HILEXIN=y
+CONFIG_SR_MN_CN_MULTINET5_RECOGNITION_QUANT8=y

@@ -133,6 +133,8 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
     app_weather_data_t weather;
     app_smoke_status_t smoke;
     app_security_status_t security;
+    char alarms_json[512];
+    size_t alarms_used = 0;
 
     if (buffer == NULL || buffer_size == 0) {
         return ESP_ERR_INVALID_ARG;
@@ -143,6 +145,32 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
     app_weather_get(&weather);
     app_smoke_get_status(&smoke);
     app_security_get_status(&security);
+
+    alarms_used = (size_t)snprintf(alarms_json, sizeof(alarms_json), "[");
+    for (uint8_t i = 0; i < CLOCK_ALARM_MAX && alarms_used < sizeof(alarms_json); i++) {
+        uint8_t hour = 0;
+        uint8_t minute = 0;
+        bool enabled = false;
+        uint16_t track = clock_alarm_get_track_at(i);
+        clock_alarm_get_at(i, &hour, &minute, &enabled);
+        int item_written = snprintf(alarms_json + alarms_used,
+                                    sizeof(alarms_json) - alarms_used,
+                                    "%s{\"index\":%u,\"enabled\":%s,\"hour\":%u,\"minute\":%u,\"track\":%u}",
+                                    i == 0 ? "" : ",",
+                                    i,
+                                    enabled ? "true" : "false",
+                                    hour,
+                                    minute,
+                                    track);
+        if (item_written < 0 || (size_t)item_written >= sizeof(alarms_json) - alarms_used) {
+            return ESP_ERR_NO_MEM;
+        }
+        alarms_used += (size_t)item_written;
+    }
+    if (alarms_used + 2 > sizeof(alarms_json)) {
+        return ESP_ERR_NO_MEM;
+    }
+    snprintf(alarms_json + alarms_used, sizeof(alarms_json) - alarms_used, "]");
 
     time(&now);
     localtime_r(&now, &timeinfo);
@@ -168,6 +196,7 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
                            "\"minute\":%u,"
                            "\"active\":%s"
                            "},"
+                           "\"alarms\":%s,"
                            "\"weather\":{"
                            "\"valid\":%s,"
                            "\"temperature_c\":%d,"
@@ -213,6 +242,7 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
                            data.alarm_hour,
                            data.alarm_minute,
                            clock_alarm_is_active() ? "true" : "false",
+                           alarms_json,
                            weather.valid ? "true" : "false",
                            weather.temperature_c,
                            weather.humidity_percent,
@@ -235,7 +265,7 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
                            data.bluetooth_connected ? "true" : "false",
                            data.unread_count,
                            data.smoke_value,
-                           data.unlocked ? "true" : "false");
+                           security.user_unlocked ? "true" : "false");
 
     if (written < 0 || (size_t)written >= buffer_size) {
         return ESP_ERR_NO_MEM;
@@ -495,7 +525,10 @@ esp_err_t app_control_set_alarm_json(const char *json)
     cJSON *root = NULL;
     int hour = 0;
     int minute = 0;
+    int index = 0;
+    int track = 0;
     bool enabled = false;
+    bool has_track = false;
     ui_clock_data_t ui_data;
 
     if (json == NULL) {
@@ -507,6 +540,10 @@ esp_err_t app_control_set_alarm_json(const char *json)
         return ESP_ERR_INVALID_ARG;
     }
 
+    if (!json_get_int(root, "index", &index)) {
+        index = 0;
+    }
+
     if (!json_get_bool(root, "enabled", &enabled) ||
         !json_get_int(root, "hour", &hour) ||
         !json_get_int(root, "minute", &minute)) {
@@ -514,29 +551,44 @@ esp_err_t app_control_set_alarm_json(const char *json)
         return ESP_ERR_INVALID_ARG;
     }
 
+    has_track = json_get_int(root, "track", &track);
+
     cJSON_Delete(root);
 
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    if (index < 0 || index >= CLOCK_ALARM_MAX || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    clock_alarm_set((uint8_t)hour, (uint8_t)minute, enabled);
+    if (has_track && (track < 1 || track > CLOCK_ALARM_TRACK_MAX)) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
-    ui_clock_get_data(&ui_data);
-    ui_data.alarm_enabled = enabled;
-    ui_data.alarm_hour = (uint8_t)hour;
-    ui_data.alarm_minute = (uint8_t)minute;
-    ui_clock_set_data_silent(&ui_data);
+    clock_alarm_set_at((uint8_t)index, (uint8_t)hour, (uint8_t)minute, enabled);
+
+    if (has_track) {
+        clock_alarm_set_track_at((uint8_t)index, (uint16_t)track);
+    }
+
+    if (index == 0) {
+        ui_clock_get_data(&ui_data);
+        ui_data.alarm_enabled = enabled;
+        ui_data.alarm_hour = (uint8_t)hour;
+        ui_data.alarm_minute = (uint8_t)minute;
+        ui_clock_set_data_silent(&ui_data);
+    } else {
+        ui_clock_update();
+    }
 
     ESP_LOGI(TAG,
-             "alarm set from app: enabled=%d time=%02d:%02d",
+             "alarm set from app: index=%d enabled=%d time=%02d:%02d track=%d",
+             index,
              enabled,
              hour,
-             minute);
+             minute,
+             has_track ? track : -1);
 
     return ESP_OK;
 }
-
 esp_err_t app_control_set_security_json(const char *json)
 {
     cJSON *root = NULL;
@@ -562,6 +614,41 @@ esp_err_t app_control_set_security_json(const char *json)
     }
 
     cJSON_Delete(root);
+    return ret;
+}
+esp_err_t app_control_unlock_json(const char *json)
+{
+    cJSON *root = NULL;
+    const char *pin = NULL;
+    esp_err_t ret = ESP_OK;
+
+    if (json == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    root = cJSON_Parse(json);
+    if (root == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    pin = json_get_string(root, "pin");
+    if (pin == NULL || pin[0] == '\0') {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ret = app_security_try_unlock(pin);
+    cJSON_Delete(root);
+
+    if (ret == ESP_OK) {
+        ui_clock_update();
+        ESP_LOGI(TAG, "remote unlock succeeded");
+    } else if (ret == ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "remote unlock denied: magnet absent");
+    } else if (ret == ESP_ERR_INVALID_ARG) {
+        ESP_LOGW(TAG, "remote unlock denied: bad pin");
+    }
+
     return ret;
 }
 esp_err_t app_control_set_smoke_json(const char *json)
@@ -672,6 +759,8 @@ esp_err_t app_control_handle_command_json(const char *json, char *response, size
         ret = app_control_set_smoke_json(json);
     } else if (strcmp(cmd_name, "set_security") == 0) {
         ret = app_control_set_security_json(json);
+    } else if (strcmp(cmd_name, "unlock") == 0) {
+        ret = app_control_unlock_json(json);
     } else if (strcmp(cmd_name, "get_status") == 0) {
         ret = response != NULL ? app_control_get_status_json(response, response_size) : ESP_OK;
         cJSON_Delete(root);

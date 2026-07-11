@@ -20,6 +20,7 @@ import android.view.View;
 import android.widget.*;
 
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.*;
@@ -34,6 +35,9 @@ import java.util.UUID;
 public class MainActivity extends Activity {
     private static final String DEVICE_NAME = "ESP32S3-Hardware";
     private static final String DEFAULT_BASE_URL = "http://192.168.4.1";
+    private static final int ALARM_COUNT = 5;
+    private static final int TRACK_COUNT = 15;
+    private static final String[] TRACK_LABELS = buildTrackLabels();
     private static final UUID BLE_SERVICE_UUID = uuid16(0x00FF);
     private static final UUID 
 
@@ -73,11 +77,20 @@ BLE_STATUS_UUID = uuid16(0xFF01);
 
 
     private EditText baseUrlEdit, yearEdit, monthEdit, dayEdit, hourEdit, minuteEdit, secondEdit, alarmHourEdit, alarmMinuteEdit, eventContentEdit, eventYearEdit, eventMonthEdit, eventDayEdit, eventHourEdit, eventMinuteEdit;
+    private final EditText[] alarmHourEdits = new EditText[ALARM_COUNT];
+    private final EditText[] alarmMinuteEdits = new EditText[ALARM_COUNT];
+    private final Switch[] alarmSwitches = new Switch[ALARM_COUNT];
+    private final Spinner[] alarmTrackSpinners = new Spinner[ALARM_COUNT];
+    private final RadioGroup[] alarmModeGroups = new RadioGroup[ALARM_COUNT];
     private Spinner weekdaySpinner;
     private RadioGroup timeModeGroup, alarmModeGroup;
     private RadioButton time24Button, alarm24Button;
     private Switch alarmSwitch;
-    private TextView linkBadge, statusValue, alarmValue, logView;
+    private TextView linkBadge, statusValue, alarmValue, logView, tempValue, humidityValue, lockStateValue;
+    private Button unlockButton;
+    private boolean lastUse24h = true;
+    private boolean lastMagnetPresent = false;
+    private boolean lastUnlocked = false;
 
     private BluetoothAdapter bluetoothAdapter;
  
@@ -164,6 +177,7 @@ BLE_STATUS_UUID = uuid16(0xFF01);
  
 
 
+       root.addView(envPanel());
        root.addView(timePanel());
         root.addView(alarmPanel());
         root.addView(eventPanel());
@@ -216,6 +230,47 @@ BLE_STATUS_UUID = uuid16(0xFF01);
 
 
 
+    private View envPanel() {
+        LinearLayout box = card();
+        box.addView(label("\u73af\u5883\u76d1\u6d4b", 16, text, true));
+
+        LinearLayout gauges = horizontal();
+        gauges.setPadding(0, dp(12), 0, 0);
+
+        LinearLayout tempBox = vertical();
+        tempBox.setPadding(dp(12), dp(10), dp(12), dp(12));
+        tempBox.setBackground(new RoundedBg(field, line, dp(10)));
+        tempBox.addView(label("\u6e29\u5ea6 (\u2103)", 12, muted, true));
+        tempValue = label("--", 34, green, true);
+        tempValue.setGravity(Gravity.CENTER);
+        tempBox.addView(tempValue, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout humidBox = vertical();
+        humidBox.setPadding(dp(12), dp(10), dp(12), dp(12));
+        humidBox.setBackground(new RoundedBg(field, line, dp(10)));
+        humidBox.addView(label("\u6e7f\u5ea6 (%)", 12, muted, true));
+        humidityValue = label("--", 34, Color.rgb(64, 156, 255), true);
+        humidityValue.setGravity(Gravity.CENTER);
+        humidBox.addView(humidityValue, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        gauges.addView(tempBox, weighted());
+        gauges.addView(humidBox, weighted());
+        box.addView(gauges);
+
+        LinearLayout lockRow = horizontal();
+        lockRow.setGravity(Gravity.CENTER_VERTICAL);
+        lockRow.setPadding(0, dp(12), 0, 0);
+        lockRow.addView(label("\u9501\u5b9a\u72b6\u6001", 13, muted, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        lockStateValue = label("--", 14, muted, true);
+        lockRow.addView(lockStateValue);
+        unlockButton = button("\u89e3\u9501", v -> promptUnlock());
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(dp(72), dp(40));
+        ulp.setMargins(dp(8), 0, 0, 0);
+        lockRow.addView(unlockButton, ulp);
+        box.addView(lockRow);
+
+        return box;
+    }
     private View timePanel() {
  
 
@@ -297,62 +352,65 @@ BLE_STATUS_UUID = uuid16(0xFF01);
        return box;
  
    }
-
-
- 
    private View alarmPanel() {
- 
        LinearLayout box = card();
- 
        box.addView(label("\u95f9\u949f\u8bbe\u7f6e", 16, text, true));
- 
-       LinearLayout time = horizontalInputs();
- 
-       alarmHourEdit = edit("07", InputType.TYPE_CLASS_NUMBER, 2);
- 
-       alarmMinuteEdit = edit("30", InputType.TYPE_CLASS_NUMBER, 2);
- 
-       time.addView(inputBlock("\u65f6", alarmHourEdit), weighted());
- 
-       time.addView(inputBlock("\u5206", alarmMinuteEdit), weighted());
- 
-       box.addView(time);
 
+       for (int i = 0; i < ALARM_COUNT; i++) {
+           final int index = i;
+           LinearLayout block = vertical();
+           block.setPadding(0, dp(12), 0, 0);
 
- 
-       LinearLayout opts = horizontalInputs();
- 
-       alarmModeGroup = modeGroup();
- 
-       alarm24Button = addMode(alarmModeGroup, "24H");
- 
-       addMode(alarmModeGroup, "AM");
- 
-       addMode(alarmModeGroup, "PM");
- 
-       alarm24Button.setChecked(true);
- 
-       box.addView(inputBlock("\u65f6\u5236", alarmModeGroup), matchWrap());
- 
-       alarmSwitch = new Switch(this);
- 
-       alarmSwitch.setText("\u542f\u7528");
- 
-       alarmSwitch.setTextColor(text);
- 
-       opts.addView(inputBlock("\u5f00\u5173", alarmSwitch), weighted());
- 
-       box.addView(opts);
- 
-       box.addView(button("\u4fdd\u5b58\u95f9\u949f", v -> syncAlarm()), matchHeight(44));
- 
+           LinearLayout row = horizontal();
+           row.setGravity(Gravity.CENTER_VERTICAL);
+
+           TextView title = label(String.format(Locale.US, "#%d", i + 1), 14, muted, true);
+           title.setGravity(Gravity.CENTER);
+           row.addView(title, new LinearLayout.LayoutParams(dp(30), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+           alarmSwitches[i] = new Switch(this);
+           alarmSwitches[i].setText("\u542f\u7528");
+           alarmSwitches[i].setTextColor(text);
+           row.addView(alarmSwitches[i], new LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+           alarmHourEdits[i] = edit(String.format(Locale.US, "%02d", 7 + i), InputType.TYPE_CLASS_NUMBER, 2);
+           row.addView(alarmHourEdits[i], new LinearLayout.LayoutParams(0, dp(44), 1));
+
+           TextView colon = label(":", 18, muted, true);
+           colon.setGravity(Gravity.CENTER);
+           row.addView(colon, new LinearLayout.LayoutParams(dp(14), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+           alarmMinuteEdits[i] = edit("30", InputType.TYPE_CLASS_NUMBER, 2);
+           row.addView(alarmMinuteEdits[i], new LinearLayout.LayoutParams(0, dp(44), 1));
+
+           alarmModeGroups[i] = modeGroup();
+           addMode(alarmModeGroups[i], "AM");
+           addMode(alarmModeGroups[i], "PM");
+           row.addView(alarmModeGroups[i], new LinearLayout.LayoutParams(dp(86), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+           Button save = button("\u4fdd\u5b58", v -> syncAlarm(index));
+           LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(dp(60), dp(44));
+           saveLp.setMargins(dp(6), 0, 0, 0);
+           row.addView(save, saveLp);
+
+           block.addView(row);
+
+           LinearLayout musicRow = horizontal();
+           musicRow.setGravity(Gravity.CENTER_VERTICAL);
+           musicRow.setPadding(0, dp(8), 0, 0);
+           musicRow.addView(label("\u97f3\u4e50", 12, muted, true), new LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT));
+           alarmTrackSpinners[i] = new Spinner(this);
+           ArrayAdapter<String> trackAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, TRACK_LABELS);
+           trackAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+           alarmTrackSpinners[i].setAdapter(trackAdapter);
+           musicRow.addView(alarmTrackSpinners[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+           block.addView(musicRow);
+
+           box.addView(block);
+       }
+
        return box;
- 
    }
-
-
- 
-
    private View eventPanel() {
        LinearLayout box = card();
        box.addView(label("\u4e8b\u4ef6\u63d0\u9192", 16, text, true));
@@ -454,6 +512,76 @@ BLE_STATUS_UUID = uuid16(0xFF01);
 
 
  
+   private boolean unlockPromptShown;
+   private boolean unlockAttempted;
+
+   private void maybePromptUnlock() {
+       if (lastUnlocked) {
+           if (unlockAttempted) {
+               toast("\u89e3\u9501\u6210\u529f");
+               log("unlock succeeded");
+           }
+           unlockPromptShown = false;
+           unlockAttempted = false;
+           return;
+       }
+       if (unlockAttempted) {
+           unlockAttempted = false;
+           if (!lastMagnetPresent) {
+               toast("\u89e3\u9501\u5931\u8d25\uff1a\u78c1\u94c1\u5df2\u79bb\u5f00");
+           } else {
+               toast("\u89e3\u9501\u5931\u8d25\uff1a\u5bc6\u7801\u9519\u8bef");
+               promptUnlock();
+           }
+           return;
+       }
+       if (unlockPromptShown) return;
+       unlockPromptShown = true;
+       if (!lastMagnetPresent) {
+           toast("\u8bf7\u5c06\u78c1\u94c1\u9760\u8fd1\u8bbe\u5907\u540e\u91cd\u8bd5\u89e3\u9501");
+           return;
+       }
+       promptUnlock();
+   }
+
+   private void promptUnlock() {
+       if (lastUnlocked) { toast("\u5df2\u89e3\u9501"); return; }
+       if (!lastMagnetPresent) {
+           toast("\u78c1\u94c1\u4e0d\u5728\u65c1\uff0c\u65e0\u6cd5\u89e3\u9501");
+           return;
+       }
+       final EditText pinEdit = new EditText(this);
+       pinEdit.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+       pinEdit.setSingleLine(true);
+       pinEdit.setHint("\u8f93\u5165\u5bc6\u7801");
+       pinEdit.setTextColor(text);
+       pinEdit.setHintTextColor(muted);
+       LinearLayout container = new LinearLayout(this);
+       container.setOrientation(LinearLayout.VERTICAL);
+       container.setPadding(dp(20), dp(16), dp(20), dp(8));
+       container.addView(pinEdit, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+       new android.app.AlertDialog.Builder(this)
+               .setTitle("\u89e3\u9501\u8bbe\u5907")
+               .setView(container)
+               .setPositiveButton("\u89e3\u9501", (d, w) -> doUnlock(pinEdit.getText().toString().trim()))
+               .setNegativeButton("\u53d6\u6d88", (d, w) -> { unlockPromptShown = false; })
+               .setOnCancelListener(d -> { unlockPromptShown = false; })
+               .show();
+   }
+
+   private void doUnlock(String pin) {
+       if (pin.isEmpty()) { toast("\u5bc6\u7801\u4e0d\u80fd\u4e3a\u7a7a"); unlockPromptShown = false; return; }
+       unlockAttempted = true;
+       try {
+           JSONObject body = new JSONObject();
+           body.put("pin", pin);
+           sendCommand("unlock", body, "/api/command");
+       } catch (JSONException e) {
+           log("ERROR unlock: " + e.getMessage());
+           unlockAttempted = false;
+       }
+   }
+
    private void refreshStatus() {
  
        if (useBle && statusCharacteristic != null && bluetoothGatt != null) {
@@ -519,35 +647,23 @@ BLE_STATUS_UUID = uuid16(0xFF01);
        }
  
    }
-
-
- 
-   private void syncAlarm() {
- 
+   private void syncAlarm(int index) {
        try {
- 
+           if (index < 0 || index >= ALARM_COUNT) throw new IllegalArgumentException("\u95f9\u949f\u7f16\u53f7\u9519\u8bef");
            JSONObject body = new JSONObject();
- 
-           body.put("enabled", alarmSwitch.isChecked());
- 
-           body.put("hour", readHour(alarmHourEdit, selectedMode(alarmModeGroup)));
- 
-           body.put("minute", readInt(alarmMinuteEdit, 0, 59, "\u95f9\u949f\u5206"));
- 
+           body.put("index", index);
+           body.put("enabled", alarmSwitches[index].isChecked());
+           int mode = lastUse24h ? 24 : selectedMode(alarmModeGroups[index]);
+           body.put("hour", readHour(alarmHourEdits[index], mode));
+           body.put("minute", readInt(alarmMinuteEdits[index], 0, 59, "\u95f9\u949f\u5206"));
+           int trackIndex = alarmTrackSpinners[index].getSelectedItemPosition();
+           body.put("track", trackIndex + 1);
            sendCommand("set_alarm", body, "/api/alarm");
- 
        } catch (Exception e) {
- 
            log("ERROR " + e.getMessage());
- 
            toast(e.getMessage());
- 
        }
- 
    }
-
-
- 
    private void sendCommand(String cmd, JSONObject body, String httpPath) throws JSONException {
  
        if (useBle && commandCharacteristic != null && bluetoothGatt != null) {
@@ -633,9 +749,9 @@ BLE_STATUS_UUID = uuid16(0xFF01);
 
  
    private void applyStatus(String json) {
- 
+
        try {
- 
+
            JSONObject root = new JSONObject(json);
            JSONObject time = root.optJSONObject("time");
            boolean use24h = true;
@@ -653,28 +769,98 @@ BLE_STATUS_UUID = uuid16(0xFF01);
                setText(minuteEdit, time.optInt("minute"), true);
                setText(secondEdit, time.optInt("second"), true);
            }
+           lastUse24h = use24h;
 
-           JSONObject alarm = root.optJSONObject("alarm");
-           if (alarm != null) {
-               int hour = alarm.optInt("hour", 7);
-               int minute = alarm.optInt("minute", 30);
-               boolean enabled = alarm.optBoolean("enabled", false);
-               alarmSwitch.setChecked(enabled);
-               setModeAndHour(alarmModeGroup, alarmHourEdit, hour, use24h);
-               setText(alarmMinuteEdit, minute, true);
-               alarmValue.setText((enabled ? "\u5df2\u542f\u7528 " : "\u672a\u542f\u7528 ") + String.format(Locale.US, "%02d:%02d", hour, minute));
+           if (root.has("temperature_c") && tempValue != null) {
+               tempValue.setText(String.format(Locale.US, "%d", root.optInt("temperature_c")));
+           }
+           if (root.has("humidity_percent") && humidityValue != null) {
+               humidityValue.setText(String.format(Locale.US, "%d", root.optInt("humidity_percent")));
            }
 
+           JSONObject security = root.optJSONObject("security");
+           boolean unlocked = false;
+           boolean magnetPresent = false;
+           if (security != null) {
+               unlocked = security.optBoolean("unlocked", false);
+               magnetPresent = security.optBoolean("magnet_present", false);
+           } else if (root.has("unlocked")) {
+               unlocked = root.optBoolean("unlocked", false);
+           }
+           lastUnlocked = unlocked;
+           lastMagnetPresent = magnetPresent;
+           if (lockStateValue != null) {
+               lockStateValue.setText(unlocked ? "\u5df2\u89e3\u9501" : (magnetPresent ? "\u5df2\u9501\u5b9a(\u78c1\u94c1\u5728\u65c1)" : "\u5df2\u9501\u5b9a(\u78c1\u94c1\u4e0d\u5728)"));
+               lockStateValue.setTextColor(unlocked ? green : (magnetPresent ? amber : muted));
+           }
+           if (unlockButton != null) unlockButton.setEnabled(!unlocked);
+
+           JSONArray alarms = root.optJSONArray("alarms");
+           int enabledCount = 0;
+           StringBuilder alarmSummary = new StringBuilder();
+           if (alarms != null) {
+               for (int i = 0; i < ALARM_COUNT && i < alarms.length(); i++) {
+                   JSONObject item = alarms.optJSONObject(i);
+                   if (item == null) continue;
+                   int index = item.optInt("index", i);
+                   if (index < 0 || index >= ALARM_COUNT) continue;
+                   int alarmHour = item.optInt("hour", 7 + index);
+                   int alarmMinute = item.optInt("minute", 30);
+                   boolean alarmEnabled = item.optBoolean("enabled", false);
+                   int track = item.optInt("track", 1);
+                   if (alarmSwitches[index] != null) alarmSwitches[index].setChecked(alarmEnabled);
+                   if (alarmModeGroups[index] != null) {
+                       setModeAndHour(alarmModeGroups[index], alarmHourEdits[index], alarmHour, use24h);
+                   } else {
+                       setText(alarmHourEdits[index], alarmHour, true);
+                   }
+                   setText(alarmMinuteEdits[index], alarmMinute, true);
+                   if (alarmTrackSpinners[index] != null) {
+                       int trackPos = Math.max(0, Math.min(TRACK_COUNT - 1, track - 1));
+                       alarmTrackSpinners[index].setSelection(trackPos);
+                   }
+                   if (alarmEnabled) {
+                       enabledCount++;
+                       if (alarmSummary.length() > 0) alarmSummary.append("  ");
+                       int dispHour = alarmHour;
+                       String suffix = "";
+                       if (!use24h) {
+                           suffix = alarmHour < 12 ? "AM" : "PM";
+                           dispHour = alarmHour % 12;
+                           if (dispHour == 0) dispHour = 12;
+                       }
+                       alarmSummary.append(String.format(Locale.US, "#%d %02d:%02d%s", index + 1, dispHour, alarmMinute, suffix));
+                   }
+               }
+           } else {
+               JSONObject alarm = root.optJSONObject("alarm");
+               if (alarm != null) {
+                   int alarmHour = alarm.optInt("hour", 7);
+                   int alarmMinute = alarm.optInt("minute", 30);
+                   boolean alarmEnabled = alarm.optBoolean("enabled", false);
+                   if (alarmSwitches[0] != null) alarmSwitches[0].setChecked(alarmEnabled);
+                   setText(alarmHourEdits[0], alarmHour, true);
+                   setText(alarmMinuteEdits[0], alarmMinute, true);
+                   if (alarmEnabled) {
+                       enabledCount = 1;
+                       alarmSummary.append(String.format(Locale.US, "#1 %02d:%02d", alarmHour, alarmMinute));
+                   }
+               }
+           }
+           alarmValue.setText(enabledCount > 0 ? alarmSummary.toString() : "\u5168\u90e8\u672a\u542f\u7528");
+
            setBadge(useBle ? "BLE" : "WiFi", green);
- 
+
            log("STATUS " + new SimpleDateFormat("HH:mm:ss", Locale.US).format(Calendar.getInstance().getTime()));
- 
+
+           maybePromptUnlock();
+
        } catch (JSONException e) {
- 
+
            log("ERROR parse status: " + e.getMessage());
- 
+
        }
- 
+
    }
 
 
@@ -761,7 +947,7 @@ BLE_STATUS_UUID = uuid16(0xFF01);
  
                runOnUiThread(() -> setBadge("BLE", green));
  
-               gatt.requestMtu(247);
+               gatt.requestMtu(512);
                gatt.discoverServices();
  
            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
@@ -905,7 +1091,13 @@ BLE_STATUS_UUID = uuid16(0xFF01);
 
 
  
-   private static UUID uuid16(int value) { return UUID.fromString(String.format(Locale.US, "0000%04x-0000-1000-8000-00805f9b34fb", value)); }
+    private static UUID uuid16(int value) { return UUID.fromString(String.format(Locale.US, "0000%04x-0000-1000-8000-00805f9b34fb", value)); }
+
+    private static String[] buildTrackLabels() {
+        String[] labels = new String[TRACK_COUNT];
+        for (int i = 0; i < TRACK_COUNT; i++) labels[i] = "T" + (i + 1);
+        return labels;
+    }
  
    private LinearLayout vertical() { LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
  

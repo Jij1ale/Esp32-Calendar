@@ -6,7 +6,7 @@ idf_component_register(
         "."
 
     REQUIRES
-        UI
         BSP
         DFPLAYER
+        nvs_flash
 )

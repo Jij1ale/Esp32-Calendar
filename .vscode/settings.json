@@ -2,7 +2,7 @@
   "C_Cpp.intelliSenseEngine": "default",
   "idf.currentSetup": "E:\\ESP32\\Espressif\\frameworks\\esp-idf-v5.4",
   "idf.flashType": "UART",
-  "idf.portWin": "COM11",
+  "idf.portWin": "COM15",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },
