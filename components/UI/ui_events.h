@@ -21,6 +21,11 @@ typedef struct {
 } ui_event_item_t;
 
 bool ui_events_add(const ui_event_item_t *event);
+bool ui_events_remove(const ui_event_item_t *event);
+/** Remove first event matching content (exact or substring). Optional date/time: pass -1 to ignore. */
+bool ui_events_remove_matching(const char *content, int year, int month, int day, int hour, int minute);
+/** Remove all events whose content fuzzy-matches (exact or bidirectional substring). Returns count removed. */
+int ui_events_remove_all_matching(const char *content);
 void ui_events_clear(void);
 uint8_t ui_events_count(void);
 bool ui_events_get(uint8_t index, ui_event_item_t *event);

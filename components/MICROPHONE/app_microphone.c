@@ -42,53 +42,18 @@ static int32_t app_microphone_sample_abs(int32_t sample)
     return sample < 0 ? -sample : sample;
 }
 
-static int32_t app_microphone_sign_extend24(uint32_t value)
-{
-    int32_t sample = (int32_t)(value & 0x00FFFFFFU);
-
-    if (sample & 0x00800000) {
-        sample |= (int32_t)0xFF000000U;
-    }
-
-    return sample;
-}
-
 static int32_t app_microphone_sample_magnitude(int32_t raw_sample)
 {
-    uint8_t bytes[4];
-    int32_t mag;
+    /* Same as BLE voice: 24-bit in bits 31..8 → keep top 16 via >> 8. */
+    int32_t sample = raw_sample >> 8;
 
-    memcpy(bytes, &raw_sample, sizeof(bytes));
-
-    mag = app_microphone_sample_abs(raw_sample);
-
-    int32_t shift8 = app_microphone_sample_abs(raw_sample >> 8);
-    if (shift8 > mag) {
-        mag = shift8;
+    if (sample > 32767) {
+        sample = 32767;
+    } else if (sample < -32768) {
+        sample = -32768;
     }
 
-    int32_t shift16 = app_microphone_sample_abs(raw_sample >> 16);
-    if (shift16 > mag) {
-        mag = shift16;
-    }
-
-    int32_t be24 = app_microphone_sign_extend24(((uint32_t)bytes[0] << 16) |
-                                                 ((uint32_t)bytes[1] << 8) |
-                                                 (uint32_t)bytes[2]);
-    int32_t be24_abs = app_microphone_sample_abs(be24);
-    if (be24_abs > mag) {
-        mag = be24_abs;
-    }
-
-    int32_t le24 = app_microphone_sign_extend24(((uint32_t)bytes[3] << 16) |
-                                                 ((uint32_t)bytes[2] << 8) |
-                                                 (uint32_t)bytes[1]);
-    int32_t le24_abs = app_microphone_sample_abs(le24);
-    if (le24_abs > mag) {
-        mag = le24_abs;
-    }
-
-    return mag;
+    return app_microphone_sample_abs(sample);
 }
 
 static int32_t app_microphone_convert_sample(int32_t raw_sample)

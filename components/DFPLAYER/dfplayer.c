@@ -1,16 +1,22 @@
 #include "dfplayer.h"
 
+#include <string.h>
+
 #include "driver/uart.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 
 #define DFPLAYER_UART_PORT          UART_NUM_1
 #define DFPLAYER_UART_BAUD_RATE     9600
 #define DFPLAYER_UART_BUF_SIZE      256
 #define DFPLAYER_DEFAULT_VOLUME     20
 #define DFPLAYER_RESPONSE_TIMEOUT   50
+#define DFPLAYER_NVS_NAMESPACE      "dfplayer"
+#define DFPLAYER_NVS_VOLUME_KEY     "volume"
 
 #define DFPLAYER_CMD_PLAY_TRACK     0x03
 #define DFPLAYER_CMD_SET_VOLUME     0x06
@@ -20,6 +26,7 @@
 
 static const char *TAG = "DFPLAYER";
 static bool g_dfplayer_initialized;
+static uint8_t g_volume = DFPLAYER_DEFAULT_VOLUME;
 
 static uint16_t dfplayer_checksum(const uint8_t *frame)
 {
@@ -57,6 +64,40 @@ static esp_err_t dfplayer_send_cmd(uint8_t command, uint16_t parameter)
     }
 
     return uart_wait_tx_done(DFPLAYER_UART_PORT, pdMS_TO_TICKS(DFPLAYER_RESPONSE_TIMEOUT));
+}
+
+static uint8_t dfplayer_load_volume_nvs(void)
+{
+    nvs_handle_t handle;
+    uint8_t volume = DFPLAYER_DEFAULT_VOLUME;
+    esp_err_t ret = nvs_open(DFPLAYER_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (ret != ESP_OK) {
+        return volume;
+    }
+    ret = nvs_get_u8(handle, DFPLAYER_NVS_VOLUME_KEY, &volume);
+    nvs_close(handle);
+    if (ret != ESP_OK || volume > 30) {
+        return DFPLAYER_DEFAULT_VOLUME;
+    }
+    return volume;
+}
+
+static void dfplayer_save_volume_nvs(uint8_t volume)
+{
+    nvs_handle_t handle;
+    esp_err_t ret = nvs_open(DFPLAYER_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "nvs open failed: %s", esp_err_to_name(ret));
+        return;
+    }
+    ret = nvs_set_u8(handle, DFPLAYER_NVS_VOLUME_KEY, volume);
+    if (ret == ESP_OK) {
+        ret = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "nvs save volume failed: %s", esp_err_to_name(ret));
+    }
 }
 
 static void dfplayer_debug_task(void *arg)
@@ -132,18 +173,20 @@ esp_err_t dfplayer_init(void)
     uart_flush_input(DFPLAYER_UART_PORT);
 
     g_dfplayer_initialized = true;
+    g_volume = dfplayer_load_volume_nvs();
 
     ESP_LOGI(TAG,
-             "DFPlayer initialized: uart=%d baud=%d busy=%d esp_tx=%d esp_rx=%d",
+             "DFPlayer initialized: uart=%d baud=%d busy=%d esp_tx=%d esp_rx=%d volume=%u",
              DFPLAYER_UART_PORT,
              DFPLAYER_UART_BAUD_RATE,
              DFPLAYER_BUSY_GPIO,
              DFPLAYER_UART_TX_GPIO,
-             DFPLAYER_UART_RX_GPIO);
+             DFPLAYER_UART_RX_GPIO,
+             (unsigned)g_volume);
 
     (void)dfplayer_send_cmd(DFPLAYER_CMD_RESET, 0);
     vTaskDelay(pdMS_TO_TICKS(1200));
-    ESP_RETURN_ON_ERROR(dfplayer_set_volume(DFPLAYER_DEFAULT_VOLUME), TAG, "set volume failed");
+    ESP_RETURN_ON_ERROR(dfplayer_set_volume(g_volume), TAG, "set volume failed");
 
     BaseType_t task_ret = xTaskCreate(dfplayer_debug_task,
                                       "dfplayer_debug",
@@ -161,7 +204,17 @@ esp_err_t dfplayer_set_volume(uint8_t volume)
     }
 
     ESP_LOGI(TAG, "set volume: %u", volume);
-    return dfplayer_send_cmd(DFPLAYER_CMD_SET_VOLUME, volume);
+    esp_err_t ret = dfplayer_send_cmd(DFPLAYER_CMD_SET_VOLUME, volume);
+    if (ret == ESP_OK) {
+        g_volume = volume;
+        dfplayer_save_volume_nvs(volume);
+    }
+    return ret;
+}
+
+uint8_t dfplayer_get_volume(void)
+{
+    return g_volume;
 }
 
 esp_err_t dfplayer_play_track(uint16_t track)

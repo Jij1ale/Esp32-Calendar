@@ -10,4 +10,6 @@ idf_component_register(
         UI
         BSP
         DFPLAYER
+        lvgl
+        esp_lvgl_port
 )

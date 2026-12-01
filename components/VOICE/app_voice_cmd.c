@@ -9,12 +9,15 @@ static const char *TAG = "VOICE_CMD";
 
 static const app_voice_cmd_entry_t s_cmds[] = {
     {APP_VOICE_CMD_ALARM_730, "设置闹钟七点半", "she zhi nao zhong qi dian ban"},
+    {APP_VOICE_CMD_ALARM_730, "七点半", "qi dian ban"},
     {APP_VOICE_CMD_ALARM_800, "设置闹钟八点", "she zhi nao zhong ba dian"},
+    {APP_VOICE_CMD_ALARM_800, "八点", "ba dian"},
     {APP_VOICE_CMD_ALARM_OFF, "关闭闹钟", "guan bi nao zhong"},
     {APP_VOICE_CMD_ALARM_ON, "打开闹钟", "da kai nao zhong"},
     {APP_VOICE_CMD_ALARM_830, "设置闹钟时间为八点半", "she zhi nao zhong shi jian wei ba dian ban"},
     {APP_VOICE_CMD_ALARM_830, "设置闹钟八点半", "she zhi nao zhong ba dian ban"},
     {APP_VOICE_CMD_ALARM_830, "闹钟八点半", "nao zhong ba dian ban"},
+    {APP_VOICE_CMD_ALARM_830, "八点半", "ba dian ban"},
 };
 
 size_t app_voice_cmd_table(const app_voice_cmd_entry_t **out)

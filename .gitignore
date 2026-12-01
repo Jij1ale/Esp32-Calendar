@@ -1,0 +1,47 @@
+# Generated firmware configuration and local dependency resolution
+/sdkconfig
+/sdkconfig.old
+/dependencies.lock
+# managed_components is intentionally versioned: main/idf_component.yml uses local overrides.
+
+# Build output and IDE caches
+**/build/
+**/.cache/
+**/.ccache/
+**/.gradle/
+**/.idea/
+**/.cxx/
+**/compile_commands.json
+*.o
+*.obj
+*.elf
+*.map
+*.log
+
+# Local machine settings, credentials and signing keys
+**/local.properties
+**/.env
+**/.env.*
+!**/.env.example
+**/*.jks
+**/*.keystore
+**/key.properties
+**/*secrets*.h
+**/project_config.local.h
+.vscode/settings.json
+.vscode/c_cpp_properties.json
+
+# Python environments and generated media
+**/__pycache__/
+*.py[cod]
+**/.venv/
+**/venv/
+**/recordings/
+
+# Backups and archives; ESP-SR model data and prebuilt .a libraries remain versioned.
+/*.bin
+/*.zip
+/components.zip
+/_github_recover_esp32/
+.DS_Store
+Thumbs.db

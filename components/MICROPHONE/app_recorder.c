@@ -38,14 +38,12 @@ static int32_t s_live_peak = 0;
 
 static int32_t app_recorder_raw_to_pcm16(int32_t raw)
 {
-    int32_t sample = raw >> 16;
-
-    if (sample > INT16_MAX) {
-        sample = INT16_MAX;
-    } else if (sample < INT16_MIN) {
-        sample = INT16_MIN;
+    int32_t sample = raw >> 8;
+    if (sample > 32767) {
+        sample = 32767;
+    } else if (sample < -32768) {
+        sample = -32768;
     }
-
     return sample;
 }
 

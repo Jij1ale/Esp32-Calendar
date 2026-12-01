@@ -21,6 +21,7 @@
 #define CLOCK_ALARM_SNOOZE_MINUTES 5
 #define CLOCK_ALARM_AUTO_DISMISS_MS 30000
 #define CLOCK_ALARM_INPUT_GUARD_MS 1000
+#define CLOCK_ALARM_AUDIO_REPLAY_GUARD_MS 800
 #define CLOCK_ALARM_TASK_STACK 4096
 #define CLOCK_ALARM_TASK_DELAY_MS 100
 #define CLOCK_ALARM_NVS_NAMESPACE "alarm"
@@ -64,6 +65,7 @@ typedef struct {
     lv_obj_t *time_label;
     uint32_t shown_tick;
     TickType_t started_tick;
+    TickType_t audio_started_tick;
 } clock_alarm_t;
 
 static clock_alarm_t g_alarm;
@@ -245,6 +247,39 @@ static lv_obj_t *clock_alarm_button(lv_obj_t *parent,
     return button;
 }
 
+static void clock_alarm_play_alert_audio(void)
+{
+    uint16_t track = clock_alarm_active_entry()->track;
+    if (track == 0) {
+        track = CLOCK_ALARM_TRACK_DEFAULT;
+    }
+
+    if (dfplayer_play_track(track) == ESP_OK) {
+        g_alarm.audio_started_tick = xTaskGetTickCount();
+    }
+}
+
+static void clock_alarm_keep_alert_audio(void)
+{
+    TickType_t now;
+
+    if (!g_alarm.active) {
+        return;
+    }
+
+    now = xTaskGetTickCount();
+    if (g_alarm.audio_started_tick != 0 &&
+        (now - g_alarm.audio_started_tick) < pdMS_TO_TICKS(CLOCK_ALARM_AUDIO_REPLAY_GUARD_MS)) {
+        return;
+    }
+
+    if (dfplayer_is_busy()) {
+        return;
+    }
+
+    clock_alarm_play_alert_audio();
+}
+
 static void clock_alarm_stop_alert(bool disable_alarm)
 {
 
@@ -252,6 +287,7 @@ static void clock_alarm_stop_alert(bool disable_alarm)
     g_alarm.input_ready = false;
     LED(1);
     g_alarm.active = false;
+    g_alarm.audio_started_tick = 0;
     (void)dfplayer_stop();
 
     if (disable_alarm) {
@@ -353,12 +389,8 @@ static void clock_alarm_start_alert(void)
     g_alarm.time_label = NULL;
     g_alarm.shown_tick = 0;
     g_alarm.started_tick = xTaskGetTickCount();
-
-    uint16_t track = clock_alarm_active_entry()->track;
-    if (track == 0) {
-        track = CLOCK_ALARM_TRACK_DEFAULT;
-    }
-    (void)dfplayer_play_track(track);
+    g_alarm.audio_started_tick = 0;
+    clock_alarm_play_alert_audio();
 
     if (lvgl_port_lock(300)) {
         clock_alarm_show_screen_locked();
@@ -531,6 +563,7 @@ static void clock_alarm_task(void *arg)
         }
 
         if (g_alarm.active) {
+            clock_alarm_keep_alert_audio();
             clock_alarm_auto_dismiss();
         }
 

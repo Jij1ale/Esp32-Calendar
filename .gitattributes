@@ -1,0 +1,25 @@
+* text=auto
+*.c text eol=lf
+*.h text eol=lf
+*.py text eol=lf
+*.java text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.gradle text eol=lf
+*.sh text eol=lf
+**/gradlew text eol=lf
+*.bat text eol=crlf
+*.a binary
+*.bin binary
+*.dat binary
+*.jar binary
+*.png binary
+components/esp-sr/model/** -text
+components/BSP/LCD/fonts.c linguist-generated=true
+components/lvgl/** linguist-vendored=true
+components/esp-sr/** linguist-vendored=true
+components/esp_lvgl_port/** linguist-vendored=true
+components/esp_lcd_ili9341/** linguist-vendored=true
+components/cmake_utilities/** linguist-vendored=true
+managed_components/** linguist-vendored=true

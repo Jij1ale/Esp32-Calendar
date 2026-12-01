@@ -30,13 +30,13 @@
 
 static const char *TAG = "APP";
 #define APP_ENABLE_BLE 1
-#define APP_ENABLE_WIFI 0
+#define APP_ENABLE_WIFI 1
 #define APP_ENABLE_WEATHER 0
 #define APP_ENABLE_AHT20 1
 #define APP_ENABLE_DFPLAYER 1
 #define APP_ENABLE_SMOKE 1
 #define APP_ENABLE_SECURITY 1
-#define APP_ENABLE_MICROPHONE 1
+#define APP_ENABLE_MICROPHONE 0
 #define APP_ENABLE_VOICE 0
 static void app_log_heap(const char *stage)
 {

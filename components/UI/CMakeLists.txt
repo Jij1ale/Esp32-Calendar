@@ -19,4 +19,5 @@
         RTC
         SECURITY
         ASSISTANT
+        VOICE
 )

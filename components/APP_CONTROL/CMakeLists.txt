@@ -15,4 +15,5 @@ idf_component_register(
         WEATHER
         SMOKE
         SECURITY
+        DFPLAYER
 )

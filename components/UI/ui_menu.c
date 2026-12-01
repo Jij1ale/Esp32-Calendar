@@ -10,13 +10,19 @@
 #include <time.h>
 #include "app_security.h"
 #include "app_weather.h"
-#include "app_assistant.h"
+#if 0 /* sealed: on-device voice assistant archived */
+#include "app_voice.h"
+#endif
 #include "app_wifi.h"
 #include "clock.h"
+#include "dfplayer.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "fonts.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 #include "ui_clock.h"
 #include "ui_events.h"
 #include "rtc_ds3231.h"
@@ -93,7 +99,77 @@ static void bind_weather_tree(lv_obj_t*o){lv_obj_add_flag(o,LV_OBJ_FLAG_CLICKABL
 static void weather_create(void){lv_obj_t*scr=lv_screen_active();lv_obj_clean(scr);memset(&wt,0,sizeof(wt));wt.day=1;double lat=0,lon=0;app_weather_get_location(&lat,&lon);snprintf(wt.lat,sizeof(wt.lat),"%.4f",lat);snprintf(wt.lon,sizeof(wt.lon),"%.4f",lon);lv_obj_t*r=obj(scr,0,0,W,H);wt.root=r;lv_obj_set_style_bg_color(r,BG,0);lv_obj_set_style_bg_opa(r,LV_OPA_COVER,0);lv_obj_t*t=label(r,"\xE5\xA4\xA9\xE6\xB0\x94",&font_cn_24,WHITE);lv_obj_align(t,LV_ALIGN_TOP_MID,0,8);page_back(r,stub_back);lv_obj_t*p0=obj(r,0,38,320,202);wt.page_box[0]=p0;lv_obj_set_style_bg_color(p0,BG,0);lv_obj_set_style_bg_opa(p0,LV_OPA_COVER,0);wt.city_label=label(p0,"",&font_cn_24,ACCENT);lv_obj_set_style_text_align(wt.city_label,LV_TEXT_ALIGN_LEFT,0);lv_obj_set_pos(wt.city_label,8,10);lv_obj_set_width(wt.city_label,200);wt.time_label=label(p0,"",&font_cn_24,DIM);lv_obj_set_style_text_align(wt.time_label,LV_TEXT_ALIGN_RIGHT,0);lv_obj_set_pos(wt.time_label,210,10);lv_obj_set_width(wt.time_label,100);wt.summary_label=label(p0,"",&font_cn_24,WHITE);lv_obj_set_pos(wt.summary_label,0,50);for(uint8_t i=0;i<3;i++){lv_obj_t*b=button(p0,20+(int)i*100,120,80,30,weather_day_name(i));wt.day_btn[i]=b;add_click(b,weather_day_cb,(void*)(uintptr_t)i);}lv_obj_t*get0=button(p0,110,160,100,28,"GET");add_click(get0,weather_fetch_cb,NULL);lv_obj_t*p1=obj(r,0,38,320,202);wt.page_box[1]=p1;lv_obj_set_style_bg_color(p1,BG,0);lv_obj_set_style_bg_opa(p1,LV_OPA_COVER,0);lv_obj_t*ct=label(p1,"\xE5\x88\x87\xE6\x8D\xA2\xE5\x9F\x8E\xE5\xB8\x82",&font_cn_24,WHITE);lv_obj_set_pos(ct,0,0);const char*names[]={"LAT","LON"};for(uint8_t i=0;i<2;i++){lv_obj_t*box=obj(p1,8+(int)i*156,34,148,34);wt.field_box[i]=box;lv_obj_set_style_bg_color(box,PANEL,0);lv_obj_set_style_bg_opa(box,LV_OPA_COVER,0);lv_obj_set_style_border_width(box,1,0);lv_obj_set_style_border_color(box,WHITE,0);lv_obj_set_style_radius(box,5,0);lv_obj_add_flag(box,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_event_cb(box,weather_select_cb,LV_EVENT_CLICKED,(void*)(uintptr_t)i);lv_obj_t*n=label(box,names[i],LV_FONT_DEFAULT,DIM);lv_obj_set_pos(n,4,2);lv_obj_set_width(n,36);lv_obj_set_style_text_align(n,LV_TEXT_ALIGN_LEFT,0);lv_obj_t*v=label(box,"",LV_FONT_DEFAULT,WHITE);if(i==0)wt.lat_label=v;else wt.lon_label=v;lv_obj_set_pos(v,42,10);lv_obj_set_width(v,98);lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_LEFT,0);}lv_obj_t*save=button(p1,18,76,72,28,"SAVE");add_click(save,weather_save_cb,NULL);lv_obj_t*get=button(p1,106,76,72,28,"GET");add_click(get,weather_fetch_cb,NULL);wt.status_label=label(p1,"",LV_FONT_DEFAULT,DIM);lv_obj_set_pos(wt.status_label,190,82);lv_obj_set_width(wt.status_label,112);lv_obj_t*kb=obj(p1,0,110,320,92);lv_obj_set_style_bg_color(kb,BG,0);lv_obj_set_style_bg_opa(kb,LV_OPA_COVER,0);weather_keyboard(kb);bind_weather_tree(p0);bind_weather_tree(p1);weather_set_page(0);weather_refresh_view();weather_set_status("Ready");}
 static bool wifi_alive(void){return wf.root&&lv_obj_is_valid(wf.root);}static void wifi_set_status(const char*s){if(wifi_alive()&&wf.status_label)lv_label_set_text(wf.status_label,s?s:"");}static void wifi_status_timer_cb(lv_timer_t*t){(void)t;if(wifi_alive()&&app_wifi_is_sta_connected())wifi_set_status("已连接");}static void wifi_root_delete_cb(lv_event_t*e){(void)e;if(wf.status_timer){lv_timer_delete(wf.status_timer);wf.status_timer=NULL;}}static const char*wifi_auth_text(wifi_auth_mode_t a){return a==WIFI_AUTH_OPEN?"OPEN":"LOCK";}static uint8_t wifi_page_count(void){uint8_t pages=(uint8_t)((wf.count+WIFI_PAGE_SIZE-1)/WIFI_PAGE_SIZE);return pages?pages:1;}
 static void wifi_refresh_rows(void){if(!wifi_alive())return;char b[96];uint8_t pages=wifi_page_count();if(wf.page>=pages)wf.page=pages-1;for(uint8_t row=0;row<WIFI_PAGE_SIZE;row++){if(!wf.row[row])continue;uint16_t idx=(uint16_t)wf.page*WIFI_PAGE_SIZE+row;bool shown=idx<wf.count;if(shown)lv_obj_remove_flag(wf.row[row],LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(wf.row[row],LV_OBJ_FLAG_HIDDEN);if(!shown)continue;snprintf(b,sizeof(b),"%s",wf.ap[idx].ssid);if(wf.row_label[row])lv_label_set_text(wf.row_label[row],b);bool sel=wf.selected==(int8_t)idx;lv_obj_set_style_bg_color(wf.row[row],sel?CENTER:PANEL,0);lv_obj_set_style_border_color(wf.row[row],sel?ACCENT:DIM,0);lv_obj_set_style_border_width(wf.row[row],sel?2:1,0);}if(wf.page_label){snprintf(b,sizeof(b),"%u/%u",(unsigned)wf.page+1U,(unsigned)pages);lv_label_set_text(wf.page_label,b);}if(wf.ssid_label){if(wf.selected>=0&&wf.selected<(int8_t)wf.count){snprintf(b,sizeof(b),"%s %dd %s",wf.ap[wf.selected].ssid,(int)wf.ap[wf.selected].rssi,wifi_auth_text(wf.ap[wf.selected].authmode));lv_label_set_text(wf.ssid_label,b);}else lv_label_set_text(wf.ssid_label,"Select WiFi");}}
-static void wifi_scan_done(void*ud){(void)ud;wf.scanning=false;if(!wifi_alive())return;wifi_refresh_rows();wifi_set_status(wf.last_err==ESP_OK?(wf.count?"扫描完成":"无WiFi"):"扫描失败");}static void wifi_scan_task(void*arg){(void)arg;wf.count=0;wf.selected=-1;wf.page=0;wf.last_err=app_wifi_scan(wf.ap,APP_WIFI_SCAN_MAX_AP,&wf.count);lv_async_call(wifi_scan_done,NULL);vTaskDelete(NULL);}static void wifi_start_scan(void){if(wf.scanning)return;wf.scanning=true;wf.selected=-1;wf.page=0;wifi_refresh_rows();wifi_set_status("扫描中...");if(xTaskCreate(wifi_scan_task,"wifi_scan",WIFI_SCAN_TASK_STACK,NULL,tskIDLE_PRIORITY+1,NULL)!=pdPASS){wf.scanning=false;wifi_set_status("扫描失败");}}static void wifi_scan_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)wifi_start_scan();}
+static void wifi_scan_done(void *ud)
+{
+    (void)ud;
+    wf.scanning = false;
+    if (!wifi_alive()) {
+        return;
+    }
+    wifi_refresh_rows();
+    if (wf.last_err == ESP_OK) {
+        wifi_set_status(wf.count ? "扫描完成" : "无WiFi");
+    } else {
+        char b[48];
+        snprintf(b, sizeof(b), "扫描失败:%s", esp_err_to_name(wf.last_err));
+        wifi_set_status(b);
+    }
+}
+
+static void wifi_scan_task(void *arg)
+{
+    (void)arg;
+    wf.count = 0;
+    wf.selected = -1;
+    wf.page = 0;
+    wf.last_err = app_wifi_scan(wf.ap, APP_WIFI_SCAN_MAX_AP, &wf.count);
+    lv_async_call(wifi_scan_done, NULL);
+    vTaskDelete(NULL);
+}
+
+static void wifi_start_scan(void)
+{
+    BaseType_t ok = pdFAIL;
+
+    if (wf.scanning) {
+        return;
+    }
+    wf.scanning = true;
+    wf.selected = -1;
+    wf.page = 0;
+    wifi_refresh_rows();
+    wifi_set_status("扫描中...");
+
+#if CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY
+    ok = xTaskCreatePinnedToCoreWithCaps(wifi_scan_task,
+                                         "wifi_scan",
+                                         WIFI_SCAN_TASK_STACK,
+                                         NULL,
+                                         tskIDLE_PRIORITY + 1,
+                                         NULL,
+                                         tskNO_AFFINITY,
+                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (ok != pdPASS) {
+        ok = xTaskCreate(wifi_scan_task,
+                         "wifi_scan",
+                         WIFI_SCAN_TASK_STACK,
+                         NULL,
+                         tskIDLE_PRIORITY + 1,
+                         NULL);
+    }
+    if (ok != pdPASS) {
+        wf.scanning = false;
+        wifi_set_status("扫描失败:NO_MEM");
+    }
+}
+
+static void wifi_scan_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        wifi_start_scan();
+    }
+}
 static void wifi_page_cb(lv_event_t*e){if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;int d=(int)(intptr_t)lv_event_get_user_data(e);uint8_t pages=wifi_page_count();if(d<0){if(wf.page>0)wf.page--;else wf.page=pages-1;}else{wf.page++;if(wf.page>=pages)wf.page=0;}wifi_refresh_rows();}static void wifi_select_cb(lv_event_t*e){if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;uint8_t row=(uint8_t)(uintptr_t)lv_event_get_user_data(e);uint16_t idx=(uint16_t)wf.page*WIFI_PAGE_SIZE+row;if(idx>=wf.count)return;wf.selected=(int8_t)idx;wifi_refresh_rows();if(wf.password)lv_textarea_set_text(wf.password,"");}
 static void wifi_conn_done(void*ud){(void)ud;if(wifi_alive())wifi_set_status(wf.last_err==ESP_OK?"连接中...":"连接失败");}static void wifi_conn_task(void*arg){(void)arg;wf.last_err=app_wifi_connect_sta(wf.ssid,wf.pass);lv_async_call(wifi_conn_done,NULL);vTaskDelete(NULL);}static void wifi_connect_cb(lv_event_t*e){if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;if(wf.selected<0||wf.selected>=(int8_t)wf.count){wifi_set_status("请选择WiFi");return;}snprintf(wf.ssid,sizeof(wf.ssid),"%s",wf.ap[wf.selected].ssid);const char*pwd=wf.password?lv_textarea_get_text(wf.password):"";snprintf(wf.pass,sizeof(wf.pass),"%s",pwd?pwd:"");wifi_set_status("连接中...");if(xTaskCreate(wifi_conn_task,"wifi_conn",WIFI_CONNECT_TASK_STACK,NULL,tskIDLE_PRIORITY+1,NULL)!=pdPASS)wifi_set_status("连接失败");}
 static lv_obj_t*wifi_key_button(lv_obj_t*p,int x,int y,int w,const char*t){lv_obj_t*b=obj(p,x,y,w,22);lv_obj_set_style_bg_color(b,PANEL,0);lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);lv_obj_set_style_border_width(b,1,0);lv_obj_set_style_border_color(b,DIM,0);lv_obj_set_style_radius(b,4,0);lv_obj_add_flag(b,LV_OBJ_FLAG_CLICKABLE);lv_obj_t*l=label(b,t,LV_FONT_DEFAULT,WHITE);lv_obj_center(l);lv_obj_add_flag(l,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(l,LV_OBJ_FLAG_EVENT_BUBBLE);return b;}static void wifi_keyboard_build(lv_obj_t*p);static void wifi_key_cb(lv_event_t*e){if(lv_event_get_code(e)!=LV_EVENT_CLICKED||!wf.password)return;const char*k=(const char*)lv_event_get_user_data(e);if(strcmp(k,"<")==0){lv_textarea_delete_char(wf.password);return;}if(strcmp(k,"CLR")==0){lv_textarea_set_text(wf.password,"");return;}if(strcmp(k,"ab")==0){wf.key_mode=0;lv_obj_clean(wf.keyboard);wifi_keyboard_build(wf.keyboard);return;}if(strcmp(k,"Aa")==0){wf.key_mode=1;lv_obj_clean(wf.keyboard);wifi_keyboard_build(wf.keyboard);return;}if(strcmp(k,"12")==0){wf.key_mode=2;lv_obj_clean(wf.keyboard);wifi_keyboard_build(wf.keyboard);return;}if(strcmp(k,"SP")==0){lv_textarea_add_text(wf.password," ");return;}lv_textarea_add_text(wf.password,k);}static void wifi_keyboard_add_row(lv_obj_t*p,const char*const*keys,uint8_t count,int y){int w=28,g=3,x=(320-(int)count*w-(int)(count-1)*g)/2;for(uint8_t i=0;i<count;i++){lv_obj_t*b=wifi_key_button(p,x+(int)i*(w+g),y,w,keys[i]);add_click(b,wifi_key_cb,(void*)keys[i]);}}
@@ -413,6 +489,7 @@ typedef struct {
     lv_obj_t *page_label;
     lv_obj_t *hint_label;
     lv_obj_t *detail_time;
+    lv_obj_t *detail_delete;
     lv_obj_t *detail_content;
     ui_event_item_t items[UI_EVENTS_MAX_COUNT];
     uint8_t count;
@@ -664,6 +741,35 @@ static void events_confirm_cb(lv_event_t *e)
     events_show_detail();
 }
 
+static void events_delete_cb(lv_event_t *e)
+{
+    ui_event_item_t item;
+
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    if (!evui.detail_mode || evui.selected < 0 || evui.selected >= (int8_t)evui.count) {
+        return;
+    }
+
+    item = evui.items[evui.selected];
+    if (!ui_events_remove(&item)) {
+        if (evui.hint_label) {
+            lv_label_set_text(evui.hint_label, "删除失败");
+        }
+        return;
+    }
+
+    evui.count = ui_events_get_upcoming(evui.items, UI_EVENTS_MAX_COUNT);
+    evui.selected = -1;
+    evui.detail_mode = false;
+    events_set_list_visible(true);
+    if (evui.hint_label) {
+        lv_label_set_text(evui.hint_label, "已删除");
+    }
+    events_refresh();
+}
+
 static void events_back_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
@@ -743,7 +849,10 @@ static void events_create(void)
     evui.detail_time = label(evui.detail_box, "", &font_cn_24, ACCENT);
     lv_obj_set_style_text_align(evui.detail_time, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_pos(evui.detail_time, 12, 8);
-    lv_obj_set_width(evui.detail_time, 296);
+    lv_obj_set_width(evui.detail_time, 220);
+
+    evui.detail_delete = button(evui.detail_box, 240, 4, 68, 30, "删除");
+    add_click(evui.detail_delete, events_delete_cb, NULL);
 
     evui.detail_content = label(evui.detail_box, "", &font_cn_24, WHITE);
     lv_label_set_long_mode(evui.detail_content, LV_LABEL_LONG_WRAP);
@@ -790,6 +899,95 @@ static void change_pin_entry_cb(lv_event_t *e)
         lv_async_call(change_pin_create_async, NULL);
     }
 }
+
+static lv_obj_t *vol_value_label;
+static uint8_t vol_ui_value;
+
+static void volume_refresh_label(void)
+{
+    char b[32];
+    if (vol_value_label == NULL || !lv_obj_is_valid(vol_value_label)) {
+        return;
+    }
+    snprintf(b, sizeof(b), "%u / 30", (unsigned)vol_ui_value);
+    lv_label_set_text(vol_value_label, b);
+}
+
+static void volume_apply(void)
+{
+    esp_err_t ret = dfplayer_set_volume(vol_ui_value);
+    if (ret != ESP_OK) {
+        ESP_LOGW("UI_MENU", "set volume failed: %s", esp_err_to_name(ret));
+    }
+    volume_refresh_label();
+}
+
+static void volume_adj_cb(lv_event_t *e)
+{
+    int delta;
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    delta = (int)(intptr_t)lv_event_get_user_data(e);
+    if (delta > 0) {
+        if (vol_ui_value < 30) {
+            vol_ui_value++;
+        }
+    } else if (delta < 0) {
+        if (vol_ui_value > 0) {
+            vol_ui_value--;
+        }
+    }
+    volume_apply();
+}
+
+static void volume_settings_create(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_t *r;
+    lv_obj_t *t;
+    lv_obj_t *minus;
+    lv_obj_t *plus;
+    lv_obj_t *hint;
+
+    lv_obj_clean(scr);
+    vol_ui_value = dfplayer_get_volume();
+    if (vol_ui_value > 30) {
+        vol_ui_value = 30;
+    }
+
+    r = obj(scr, 0, 0, W, H);
+    lv_obj_set_style_bg_color(r, BG, 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+    t = label(r, "音量设置", &font_cn_24, WHITE);
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 8);
+    page_back(r, wifi_back_cb); /* back to settings */
+
+    minus = button(r, 40, 90, 64, 48, "-");
+    add_click(minus, volume_adj_cb, (void *)(intptr_t)-1);
+    vol_value_label = label(r, "0 / 30", &font_cn_24, ACCENT);
+    lv_obj_set_pos(vol_value_label, 110, 100);
+    lv_obj_set_width(vol_value_label, 100);
+    plus = button(r, 216, 90, 64, 48, "+");
+    add_click(plus, volume_adj_cb, (void *)(intptr_t)1);
+    hint = label(r, "范围 0-30", &font_cn_24, DIM);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -24);
+    volume_refresh_label();
+}
+
+static void volume_settings_create_async(void *ud)
+{
+    (void)ud;
+    volume_settings_create();
+}
+
+static void volume_entry_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        lv_async_call(volume_settings_create_async, NULL);
+    }
+}
+
 static void settings_create(void)
 {
     lv_obj_t *scr = lv_screen_active();
@@ -800,20 +998,23 @@ static void settings_create(void)
     lv_obj_t *t = label(r, "\xE8\xAE\xBE\xE7\xBD\xAE", &font_cn_24, WHITE); /* 设置 */
     lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 8);
     page_back(r, settings_back);
-    lv_obj_t *time = button(r, 60, 48, 200, 40, "\xE8\xAE\xBE\xE7\xBD\xAE\xE6\x97\xB6\xE9\x97\xB4"); /* 设置时间 */
+    lv_obj_t *time = button(r, 60, 40, 200, 36, "\xE8\xAE\xBE\xE7\xBD\xAE\xE6\x97\xB6\xE9\x97\xB4"); /* 设置时间 */
     add_click(time, time_entry_cb, NULL);
-    lv_obj_t *w = button(r, 60, 100, 200, 40, "WiFi\xE8\xAE\xBE\xE7\xBD\xAE"); /* WiFi设置 */
+    lv_obj_t *w = button(r, 60, 84, 200, 36, "WiFi\xE8\xAE\xBE\xE7\xBD\xAE"); /* WiFi设置 */
     add_click(w, wifi_entry, NULL);
-    lv_obj_t *pin = button(r, 60, 152, 200, 40, "\xE4\xBF\xAE\xE6\x94\xB9\xE5\xAF\x86\xE7\xA0\x81"); /* 修改密码 */
+    lv_obj_t *vol = button(r, 60, 128, 200, 36, "音量设置");
+    add_click(vol, volume_entry_cb, NULL);
+    lv_obj_t *pin = button(r, 60, 172, 200, 36, "\xE4\xBF\xAE\xE6\x94\xB9\xE5\xAF\x86\xE7\xA0\x81"); /* 修改密码 */
     add_click(pin, change_pin_entry_cb, NULL);
 }
+#if 0 /* sealed: assistant page archived — phone-side ASR instead */
 typedef struct {
     lv_obj_t *root;
     lv_obj_t *status_label;
     lv_obj_t *result_label;
     volatile bool busy;
     esp_err_t last_error;
-    app_assistant_result_t last_result;
+    app_voice_status_t last_voice;
 } assistant_ui_t;
 
 static assistant_ui_t assistant_ui;
@@ -821,30 +1022,6 @@ static assistant_ui_t assistant_ui;
 static bool assistant_alive(void)
 {
     return assistant_ui.root != NULL && lv_obj_is_valid(assistant_ui.root);
-}
-
-static void assistant_apply_actions(const app_assistant_result_t *result)
-{
-    if (result == NULL) {
-        return;
-    }
-
-    for (size_t i = 0; i < result->action_count; i++) {
-        const app_assistant_action_t *act = &result->actions[i];
-        if (act->type == APP_ASSISTANT_ACTION_SET_ALARM) {
-            bool enabled = act->enabled_valid ? act->enabled : true;
-            clock_alarm_set_at(0, act->hour, act->minute, enabled);
-        } else if (act->type == APP_ASSISTANT_ACTION_SET_EVENT) {
-            ui_event_item_t event = {0};
-            event.year = act->year;
-            event.month = act->month;
-            event.day = act->day;
-            event.hour = act->hour;
-            event.minute = act->minute;
-            snprintf(event.content, sizeof(event.content), "%s", act->content);
-            (void)ui_events_add(&event);
-        }
-    }
 }
 
 static void assistant_start_done(void *user_data)
@@ -855,35 +1032,61 @@ static void assistant_start_done(void *user_data)
     }
 
     assistant_ui.busy = false;
-    if (assistant_ui.last_error == ESP_OK) {
-        assistant_apply_actions(&assistant_ui.last_result);
-        lv_label_set_text(assistant_ui.status_label, "完成");
+    if (assistant_ui.last_error != ESP_OK) {
+        lv_label_set_text(assistant_ui.status_label, "启动失败");
+        lv_label_set_text(assistant_ui.result_label, esp_err_to_name(assistant_ui.last_error));
+        return;
+    }
+
+    if (assistant_ui.last_voice.last_cmd_id > 0) {
+        lv_label_set_text(assistant_ui.status_label, "已识别");
         lv_label_set_text(assistant_ui.result_label,
-                          assistant_ui.last_result.message[0]
-                              ? assistant_ui.last_result.message
-                              : "OK");
-    } else if (assistant_ui.last_error == ESP_ERR_INVALID_STATE) {
-        lv_label_set_text(assistant_ui.status_label, "API 未配置");
-        lv_label_set_text(assistant_ui.result_label,
-                          assistant_ui.last_result.message[0]
-                              ? assistant_ui.last_result.message
-                              : "请设置 APP_ASSISTANT_API_URL");
+                          assistant_ui.last_voice.last_text[0]
+                              ? assistant_ui.last_voice.last_text
+                              : "命令已执行");
     } else {
-        lv_label_set_text(assistant_ui.status_label, "请求失败");
-        lv_label_set_text(assistant_ui.result_label,
-                          assistant_ui.last_result.message[0]
-                              ? assistant_ui.last_result.message
-                              : esp_err_to_name(assistant_ui.last_error));
+        lv_label_set_text(assistant_ui.status_label, "未识别");
+        lv_label_set_text(assistant_ui.result_label, "超时，请再说一次");
     }
 }
 
 static void assistant_start_task(void *arg)
 {
     (void)arg;
-    app_assistant_result_t result;
-    esp_err_t ret = app_assistant_request("assistant", &result);
-    assistant_ui.last_result = result;
+    app_voice_status_t before;
+    app_voice_get_status(&before);
+    uint32_t cmd_before = before.cmd_count;
+
+    esp_err_t ret = app_voice_begin_listening();
     assistant_ui.last_error = ret;
+    if (ret != ESP_OK) {
+        memset(&assistant_ui.last_voice, 0, sizeof(assistant_ui.last_voice));
+        lv_async_call(assistant_start_done, NULL);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    /* Wait until MultiNet finishes this listen window (detect or timeout). */
+    for (int i = 0; i < 80; i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        app_voice_status_t st;
+        app_voice_get_status(&st);
+        if (!st.listening) {
+            assistant_ui.last_voice = st;
+            if (st.cmd_count == cmd_before) {
+                assistant_ui.last_voice.last_cmd_id = 0;
+                assistant_ui.last_voice.last_text[0] = '\0';
+            }
+            lv_async_call(assistant_start_done, NULL);
+            vTaskDelete(NULL);
+            return;
+        }
+    }
+
+    app_voice_get_status(&assistant_ui.last_voice);
+    assistant_ui.last_voice.last_cmd_id = 0;
+    assistant_ui.last_voice.last_text[0] = '\0';
+    assistant_ui.last_error = ESP_OK;
     lv_async_call(assistant_start_done, NULL);
     vTaskDelete(NULL);
 }
@@ -895,9 +1098,9 @@ static void assistant_start_cb(lv_event_t *event)
     }
 
     assistant_ui.busy = true;
-    lv_label_set_text(assistant_ui.status_label, "请求中...");
-    lv_label_set_text(assistant_ui.result_label, "连接网络助手 API");
-    if (xTaskCreate(assistant_start_task, "asst_req", 8192, NULL,
+    lv_label_set_text(assistant_ui.status_label, "请说话...");
+    lv_label_set_text(assistant_ui.result_label, "正在听固定命令");
+    if (xTaskCreate(assistant_start_task, "asst_listen", 4096, NULL,
                     tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
         assistant_ui.busy = false;
         lv_label_set_text(assistant_ui.status_label, "创建任务失败");
@@ -926,23 +1129,22 @@ static void assistant_create(void)
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
     page_back(r, stub_back);
 
-    lv_obj_t *hint = label(r, "网络 API：闹钟 / 事件", &font_cn_24, DIM);
+    lv_obj_t *hint = label(r, "离线语音：闹钟命令", &font_cn_24, DIM);
     lv_obj_set_pos(hint, 0, 48);
 
-    lv_obj_t *start = button(r, 60, 90, 200, 50, "发送请求");
+    lv_obj_t *start = button(r, 60, 90, 200, 50, "开始听");
     add_click(start, assistant_start_cb, NULL);
 
-    assistant_ui.status_label = label(r, "点击发送", &font_cn_24, ACCENT);
+    assistant_ui.status_label = label(r, "点击开始听", &font_cn_24, ACCENT);
     lv_obj_set_pos(assistant_ui.status_label, 0, 156);
-    assistant_ui.result_label = label(r,
-        app_assistant_is_configured() ? "已配置 API" : "API 未配置",
-        &font_cn_24, DIM);
+    assistant_ui.result_label = label(r, "例如：关闭闹钟 / 八点半", &font_cn_24, DIM);
     lv_obj_set_pos(assistant_ui.result_label, 8, 196);
     lv_obj_set_width(assistant_ui.result_label, 304);
 }
 
 static void assistant_create_async(void *user_data){(void)user_data;assistant_create();}
 static void assistant_entry_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)lv_async_call(assistant_create_async,NULL);}
+#endif /* sealed assistant */
 static void settings_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)lv_async_call(settings_create_async,NULL);}static void weather_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)lv_async_call(weather_create_async,NULL);}static void alarm_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)lv_async_call(alarm_create_async,NULL);}static void events_cb(lv_event_t*e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)lv_async_call(events_create_async,NULL);}static void placeholder_cb(lv_event_t*e){if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;lv_obj_t*scr=lv_screen_active();lv_obj_clean(scr);lv_obj_t*r=obj(scr,0,0,W,H);lv_obj_set_style_bg_color(r,BG,0);lv_obj_set_style_bg_opa(r,LV_OPA_COVER,0);lv_obj_t*t=label(r,(const char*)lv_event_get_user_data(e),&font_cn_24,WHITE);lv_obj_align(t,LV_ALIGN_TOP_MID,0,8);lv_obj_t*l=label(r,"暂无消息",&font_cn_24,DIM);lv_obj_set_pos(l,0,102);page_back(r,stub_back);}
 
 /* ---- PIN unlock screen ---- */
@@ -1254,8 +1456,77 @@ void ui_menu_create(void)
     add_click(ev, events_cb, NULL);
     lv_obj_t *sm = button(r, 24, 148, 128, 36, "烟雾");
     add_click(sm, smoke_entry_cb, NULL);
-    lv_obj_t *as = button(r, 168, 148, 128, 36, "助手");
-    add_click(as, assistant_entry_cb, NULL);
+    /* 助手页已封存：语音识别改由手机端完成 */
+}
+
+static void ui_page_open_remote_async(void *user_data)
+{
+    const char *page = (const char *)user_data;
+    ui_clock_leave_for_page();
+    if (page == NULL) {
+        return;
+    }
+    if (strcmp(page, "weather") == 0) {
+        weather_create();
+    } else if (strcmp(page, "smoke") == 0) {
+        smoke_create();
+    } else if (strcmp(page, "events") == 0) {
+        events_create();
+    } else if (strcmp(page, "home") == 0) {
+        ui_navigate_to_clock();
+    }
+}
+
+static esp_err_t ui_page_open_remote(const char *page)
+{
+    if (!app_security_is_unlocked()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (page == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lv_async_call(ui_page_open_remote_async, (void *)page);
+    return ESP_OK;
+}
+
+esp_err_t ui_weather_open_remote(void)
+{
+    return ui_page_open_remote("weather");
+}
+
+esp_err_t ui_smoke_open_remote(void)
+{
+    return ui_page_open_remote("smoke");
+}
+
+esp_err_t ui_events_open_remote(void)
+{
+    return ui_page_open_remote("events");
+}
+
+esp_err_t ui_home_open_remote(void)
+{
+    return ui_page_open_remote("home");
+}
+
+static void ui_events_refresh_if_open_async(void *user_data)
+{
+    (void)user_data;
+    if (!events_alive()) {
+        return;
+    }
+    evui.count = ui_events_get_upcoming(evui.items, UI_EVENTS_MAX_COUNT);
+    if (evui.detail_mode) {
+        evui.detail_mode = false;
+        events_set_list_visible(true);
+    }
+    evui.selected = -1;
+    events_refresh();
+}
+
+void ui_events_refresh_if_open(void)
+{
+    lv_async_call(ui_events_refresh_if_open_async, NULL);
 }
 
 

@@ -6,6 +6,7 @@
 
 #include "app_control.h"
 #include "app_security.h"
+#include "app_smoke.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "clock.h"
@@ -24,7 +25,8 @@
 #define APP_BLE_SERVICE_UUID        0x00FF
 #define APP_BLE_STATUS_CHAR_UUID    0xFF01
 #define APP_BLE_COMMAND_CHAR_UUID   0xFF02
-#define APP_BLE_HANDLE_COUNT        6
+#define APP_BLE_VOICE_CHAR_UUID     0xFF03
+#define APP_BLE_HANDLE_COUNT        8
 #define APP_BLE_COMMAND_TASK_STACK  4096
 #define APP_BLE_STATUS_JSON_MAX_LEN 1024
 #define APP_BLE_ALARMS_JSON_MAX_LEN 512
@@ -38,11 +40,29 @@ static uint16_t g_conn_id = APP_BLE_CONN_ID_INVALID;
 static uint16_t g_service_handle;
 static uint16_t g_status_char_handle;
 static uint16_t g_command_char_handle;
+static uint16_t g_voice_char_handle;
+static bool g_voice_notify_enabled;
 static char g_ble_status_json[APP_BLE_STATUS_JSON_MAX_LEN];
 static char g_ble_alarms_json[APP_BLE_ALARMS_JSON_MAX_LEN];
 static esp_attr_control_t g_char_control = {
     .auto_rsp = ESP_GATT_RSP_BY_APP,
 };
+static esp_attr_control_t g_auto_control = {
+    .auto_rsp = ESP_GATT_AUTO_RSP,
+};
+
+bool app_bluetooth_is_connected(void)
+{
+    return g_conn_id != APP_BLE_CONN_ID_INVALID && g_voice_notify_enabled;
+}
+
+esp_err_t app_bluetooth_send_voice_packet(const uint8_t *data, size_t length)
+{
+    if (data == NULL || length == 0 || length > 500) return ESP_ERR_INVALID_ARG;
+    if (!app_bluetooth_is_connected() || g_gatts_if == ESP_GATT_IF_NONE) return ESP_ERR_INVALID_STATE;
+    return esp_ble_gatts_send_indicate(g_gatts_if, g_conn_id, g_voice_char_handle,
+                                       (uint16_t)length, (uint8_t *)data, false);
+}
 
 static esp_ble_adv_params_t g_adv_params = {
     .adv_int_min = 0x20,
@@ -127,7 +147,9 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
     (void)sscanf(data.date_text, "%u-%u-%u", &year, &month, &day);
 
     app_security_status_t security;
+    app_smoke_status_t smoke;
     app_security_get_status(&security);
+    app_smoke_get_status(&smoke);
     bool magnet_present = app_security_magnet_is_present();
 
     alarms_used = (size_t)snprintf(alarms_json, APP_BLE_ALARMS_JSON_MAX_LEN, "[");
@@ -139,7 +161,7 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
         clock_alarm_get_at(i, &hour, &minute, &enabled);
         int item_written = snprintf(alarms_json + alarms_used,
                                     APP_BLE_ALARMS_JSON_MAX_LEN - alarms_used,
-                                    "%s{\"index\":%u,\"enabled\":%s,\"hour\":%u,\"minute\":%u,\"track\":%u}",
+                                    "%s{\"i\":%u,\"e\":%s,\"h\":%u,\"m\":%u,\"t\":%u}",
                                     i == 0 ? "" : ",",
                                     i,
                                     enabled ? "true" : "false",
@@ -159,14 +181,15 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
     int written = snprintf(buffer,
                            buffer_size,
                            "{\"ok\":true,"
+                           "\"security\":{\"unlocked\":%s,\"magnet_present\":%s},"
                            "\"temperature_c\":%d,"
                            "\"humidity_percent\":%u,"
                            "\"time\":{\"year\":%u,\"month\":%u,\"day\":%u,\"hour\":%u,\"minute\":%u,\"second\":%u,\"use_24h\":%s},"
-                           "\"alarm\":{\"enabled\":%s,\"hour\":%u,\"minute\":%u},"
                            "\"alarms\":%s,"
-                           "\"security\":{\"unlocked\":%s,\"magnet_present\":%s,\"armed\":%s},"
-                           "\"status\":{\"bluetooth_connected\":%s,\"wifi_connected\":%s}"
+                           "\"smoke\":{\"alarm_active\":%s,\"raw\":%u,\"filtered\":%u,\"threshold\":%u}"
                            "}",
+                           security.user_unlocked ? "true" : "false",
+                           magnet_present ? "true" : "false",
                            data.temperature,
                            data.humidity,
                            year,
@@ -176,15 +199,11 @@ static esp_err_t app_ble_get_status_json(char *buffer, size_t buffer_size)
                            data.minute,
                            data.second,
                            data.use_24h ? "true" : "false",
-                           data.alarm_enabled ? "true" : "false",
-                           data.alarm_hour,
-                           data.alarm_minute,
                            alarms_json,
-                           security.user_unlocked ? "true" : "false",
-                           magnet_present ? "true" : "false",
-                           security.armed ? "true" : "false",
-                           data.bluetooth_connected ? "true" : "false",
-                           data.wifi_connected ? "true" : "false");
+                           smoke.alarm_active ? "true" : "false",
+                           smoke.raw,
+                           smoke.filtered,
+                           smoke.threshold);
 
     if (written < 0 || (size_t)written >= buffer_size) {
         return ESP_ERR_NO_MEM;
@@ -306,22 +325,51 @@ static void app_ble_gatts_cb(esp_gatts_cb_event_t event,
                                    &g_char_control);
         } else if (param->add_char.char_uuid.uuid.uuid16 == APP_BLE_COMMAND_CHAR_UUID) {
             g_command_char_handle = param->add_char.attr_handle;
+            esp_bt_uuid_t voice_uuid = {
+                .len = ESP_UUID_LEN_16,
+                .uuid.uuid16 = APP_BLE_VOICE_CHAR_UUID,
+            };
+            esp_attr_value_t voice_value = {
+                .attr_max_len = 500,
+                .attr_len = 0,
+                .attr_value = NULL,
+            };
+            esp_ble_gatts_add_char(g_service_handle, &voice_uuid, ESP_GATT_PERM_READ,
+                                   ESP_GATT_CHAR_PROP_BIT_NOTIFY, &voice_value, &g_char_control);
+        } else if (param->add_char.char_uuid.uuid.uuid16 == APP_BLE_VOICE_CHAR_UUID) {
+            g_voice_char_handle = param->add_char.attr_handle;
+            esp_bt_uuid_t ccc_uuid = {
+                .len = ESP_UUID_LEN_16,
+                .uuid.uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG,
+            };
+            uint8_t ccc_value[2] = {0, 0};
+            esp_attr_value_t ccc = {
+                .attr_max_len = sizeof(ccc_value),
+                .attr_len = sizeof(ccc_value),
+                .attr_value = ccc_value,
+            };
+            esp_ble_gatts_add_char_descr(g_service_handle, &ccc_uuid,
+                                         ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE,
+                                         &ccc, &g_auto_control);
             ESP_LOGI(TAG,
-                     "BLE control service ready: service=0x%04x status=0x%04x command=0x%04x",
+                     "BLE service ready: service=0x%04x status=0x%04x command=0x%04x voice=0x%04x",
                      g_service_handle,
                      g_status_char_handle,
-                     g_command_char_handle);
+                     g_command_char_handle,
+                     g_voice_char_handle);
         }
         break;
 
     case ESP_GATTS_CONNECT_EVT:
         g_conn_id = param->connect.conn_id;
+        g_voice_notify_enabled = false;
         app_ble_set_connected(true);
         ESP_LOGI(TAG, "BLE connected, conn_id=%d", g_conn_id);
         break;
 
     case ESP_GATTS_DISCONNECT_EVT:
         g_conn_id = APP_BLE_CONN_ID_INVALID;
+        g_voice_notify_enabled = false;
         app_ble_set_connected(false);
         ESP_LOGI(TAG, "BLE disconnected");
         esp_ble_gap_start_advertising(&g_adv_params);
@@ -339,6 +387,12 @@ static void app_ble_gatts_cb(esp_gatts_cb_event_t event,
         break;
 
     case ESP_GATTS_WRITE_EVT:
+        if (param->write.handle != g_command_char_handle && param->write.len == 2) {
+            uint16_t ccc = (uint16_t)param->write.value[0] | ((uint16_t)param->write.value[1] << 8);
+            g_voice_notify_enabled = (ccc & 0x0001U) != 0;
+            ESP_LOGI(TAG, "voice notifications %s", g_voice_notify_enabled ? "enabled" : "disabled");
+            break;
+        }
         if (param->write.handle == g_command_char_handle) {
             size_t len = param->write.len;
             if (len >= APP_CONTROL_COMMAND_JSON_MAX_LEN) {

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "app_security.h"
+#include "esp_err.h"
 #include "esp_lvgl_port.h"
 #include "fonts.h"
 #include "ui_events.h"
@@ -1669,6 +1670,23 @@ static void ui_clock_open_menu_async(void *user_data)
     ui_menu_create();
 }
 
+static void ui_menu_open_remote_async(void *user_data)
+{
+    (void)user_data;
+    ui_clock_leave_for_page();
+    ui_menu_create();
+}
+
+esp_err_t ui_menu_open_remote(void)
+{
+    if (!app_security_is_unlocked()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    lv_async_call(ui_menu_open_remote_async, NULL);
+    return ESP_OK;
+}
+
 static void ui_clock_open_lock_async(void *user_data)
 {
     (void)user_data;
@@ -2055,6 +2073,16 @@ void ui_clock_update(void)
 bool ui_clock_is_active(void)
 {
     return g_clock_screen_active;
+}
+
+void ui_clock_leave_for_page(void)
+{
+    if (g_ui.timer != NULL) {
+        lv_timer_delete(g_ui.timer);
+        g_ui.timer = NULL;
+    }
+    g_clock_screen_active = false;
+    g_ui.root = NULL;
 }
 
 

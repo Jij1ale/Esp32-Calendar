@@ -11,12 +11,14 @@
 
 #include "cJSON.h"
 #include "clock.h"
+#include "dfplayer.h"
 #include "esp_check.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "rtc_ds3231.h"
 #include "ui_clock.h"
 #include "ui_events.h"
+#include "ui_menu.h"
 
 static const char *TAG = "APP_CONTROL";
 static httpd_handle_t s_httpd;
@@ -273,6 +275,17 @@ esp_err_t app_control_get_status_json(char *buffer, size_t buffer_size)
 
     return ESP_OK;
 }
+static esp_err_t app_control_require_unlocked(const char *operation)
+{
+    if (app_security_is_unlocked()) {
+        return ESP_OK;
+    }
+
+    ESP_LOGW(TAG, "remote operation blocked while locked: %s",
+             operation != NULL ? operation : "unknown");
+    return ESP_ERR_INVALID_STATE;
+}
+
 esp_err_t app_control_set_time_json(const char *json)
 {
     cJSON *root = NULL;
@@ -293,6 +306,7 @@ esp_err_t app_control_set_time_json(const char *json)
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_time"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -347,9 +361,8 @@ esp_err_t app_control_set_time_json(const char *json)
     }
 
     localtime_r(&epoch, &timeinfo);
-    if (weekday >= 0) {
-        timeinfo.tm_wday = weekday;
-    }
+    /* Always use calendar-computed weekday; ignore client weekday override. */
+    (void)weekday;
     now.tv_sec = epoch;
     now.tv_usec = 0;
 
@@ -472,6 +485,7 @@ esp_err_t app_control_set_event_json(const char *json)
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_event"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -516,6 +530,7 @@ esp_err_t app_control_set_event_json(const char *json)
     }
 
     ui_clock_update();
+    ui_events_refresh_if_open();
     ESP_LOGI(TAG, "event added: %04d-%02d-%02d %02d:%02d %s", year, month, day, hour, minute, event.content);
     return ESP_OK;
 }
@@ -529,11 +544,18 @@ esp_err_t app_control_set_alarm_json(const char *json)
     int track = 0;
     bool enabled = false;
     bool has_track = false;
+    bool has_enabled = false;
+    bool has_hour = false;
+    bool has_minute = false;
+    uint8_t cur_hour = 0;
+    uint8_t cur_minute = 0;
+    bool cur_enabled = false;
     ui_clock_data_t ui_data;
 
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_alarm"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -544,23 +566,38 @@ esp_err_t app_control_set_alarm_json(const char *json)
         index = 0;
     }
 
-    if (!json_get_bool(root, "enabled", &enabled) ||
-        !json_get_int(root, "hour", &hour) ||
-        !json_get_int(root, "minute", &minute)) {
-        cJSON_Delete(root);
-        return ESP_ERR_INVALID_ARG;
-    }
-
+    has_enabled = json_get_bool(root, "enabled", &enabled);
+    has_hour = json_get_int(root, "hour", &hour);
+    has_minute = json_get_int(root, "minute", &minute);
     has_track = json_get_int(root, "track", &track);
 
     cJSON_Delete(root);
 
-    if (index < 0 || index >= CLOCK_ALARM_MAX || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    if (index < 0 || index >= CLOCK_ALARM_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!has_enabled && !has_hour && !has_minute && !has_track) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (has_hour && (hour < 0 || hour > 23)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (has_minute && (minute < 0 || minute > 59)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (has_track && (track < 1 || track > CLOCK_ALARM_TRACK_MAX)) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (has_track && (track < 1 || track > CLOCK_ALARM_TRACK_MAX)) {
-        return ESP_ERR_INVALID_ARG;
+    clock_alarm_get_at((uint8_t)index, &cur_hour, &cur_minute, &cur_enabled);
+    if (!has_hour) {
+        hour = cur_hour;
+    }
+    if (!has_minute) {
+        minute = cur_minute;
+    }
+    if (!has_enabled) {
+        enabled = cur_enabled;
     }
 
     clock_alarm_set_at((uint8_t)index, (uint8_t)hour, (uint8_t)minute, enabled);
@@ -589,16 +626,118 @@ esp_err_t app_control_set_alarm_json(const char *json)
 
     return ESP_OK;
 }
+
+esp_err_t app_control_set_time_format_json(const char *json)
+{
+    cJSON *root = NULL;
+    bool use_24h = true;
+    ui_clock_data_t ui_data;
+
+    if (json == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_time_format"), TAG, "device locked");
+
+    root = cJSON_Parse(json);
+    if (root == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!json_get_bool(root, "use_24h", &use_24h)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+    cJSON_Delete(root);
+
+    ui_clock_get_data(&ui_data);
+    ui_data.use_24h = use_24h;
+    ui_clock_set_data(&ui_data);
+    ESP_LOGI(TAG, "time format set: use_24h=%d", use_24h);
+    return ESP_OK;
+}
+
+esp_err_t app_control_delete_event_json(const char *json)
+{
+    cJSON *root = NULL;
+    const char *content = NULL;
+    char content_buf[UI_EVENT_CONTENT_MAX_LEN];
+    int removed = 0;
+
+    if (json == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("delete_event"), TAG, "device locked");
+
+    root = cJSON_Parse(json);
+    if (root == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    content = json_get_string(root, "content");
+    if (content == NULL || content[0] == '\0') {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* Must copy before cJSON_Delete — json_get_string points into the tree. */
+    snprintf(content_buf, sizeof(content_buf), "%s", content);
+    content_buf[sizeof(content_buf) - 1] = '\0';
+    cJSON_Delete(root);
+
+    /* Ignore date filters from phone/LLM — match by content only (more reliable). */
+    removed = ui_events_remove_all_matching(content_buf);
+    if (removed <= 0) {
+        /* Strip leftover command words if phone/LLM left them in content. */
+        char stripped[UI_EVENT_CONTENT_MAX_LEN];
+        const char *p = content_buf;
+        static const char *prefixes[] = {
+            "删除事件", "去掉事件", "移除事件", "删除", "去掉", "移除", "事件",
+        };
+        bool changed = false;
+        snprintf(stripped, sizeof(stripped), "%s", content_buf);
+        for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+            size_t plen = strlen(prefixes[i]);
+            if (strncmp(stripped, prefixes[i], plen) == 0) {
+                memmove(stripped, stripped + plen, strlen(stripped + plen) + 1);
+                changed = true;
+            }
+        }
+        /* trim leading spaces */
+        p = stripped;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+            changed = true;
+        }
+        if (changed && p[0] != '\0' && strcmp(p, content_buf) != 0) {
+            removed = ui_events_remove_all_matching(p);
+            if (removed > 0) {
+                ESP_LOGI(TAG, "event deleted x%d after strip content='%s'", removed, p);
+                ui_clock_update();
+                ui_events_refresh_if_open();
+                return ESP_OK;
+            }
+        }
+        ESP_LOGW(TAG, "delete_event not found (count=%u): '%s'",
+                 (unsigned)ui_events_count(), content_buf);
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    ui_clock_update();
+    ui_events_refresh_if_open();
+    ESP_LOGI(TAG, "event deleted x%d matching content='%s'", removed, content_buf);
+    return ESP_OK;
+}
 esp_err_t app_control_set_security_json(const char *json)
 {
     cJSON *root = NULL;
     bool armed = false;
     bool calibrate = false;
+    const char *old_pin = NULL;
+    const char *new_pin = NULL;
     esp_err_t ret = ESP_OK;
 
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_security"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -611,6 +750,16 @@ esp_err_t app_control_set_security_json(const char *json)
 
     if (ret == ESP_OK && json_get_bool(root, "calibrate", &calibrate) && calibrate) {
         ret = app_security_calibrate_secure_level();
+    }
+
+    old_pin = json_get_string(root, "old_pin");
+    new_pin = json_get_string(root, "new_pin");
+    if (ret == ESP_OK && (old_pin != NULL || new_pin != NULL)) {
+        if (old_pin == NULL || new_pin == NULL) {
+            ret = ESP_ERR_INVALID_ARG;
+        } else {
+            ret = app_security_change_pin(old_pin, new_pin);
+        }
     }
 
     cJSON_Delete(root);
@@ -659,6 +808,7 @@ esp_err_t app_control_set_smoke_json(const char *json)
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_smoke_threshold"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -678,6 +828,50 @@ esp_err_t app_control_set_smoke_json(const char *json)
 
     return app_smoke_set_threshold((uint16_t)threshold);
 }
+
+esp_err_t app_control_set_volume_json(const char *json)
+{
+    cJSON *root = NULL;
+    int volume = 0;
+    int delta = 0;
+    bool has_volume = false;
+    bool has_delta = false;
+    int target;
+
+    if (json == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_volume"), TAG, "device locked");
+
+    root = cJSON_Parse(json);
+    if (root == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    has_volume = json_get_int(root, "volume", &volume);
+    has_delta = json_get_int(root, "delta", &delta);
+    cJSON_Delete(root);
+
+    if (!has_volume && !has_delta) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (has_volume) {
+        target = volume;
+    } else {
+        target = (int)dfplayer_get_volume() + delta;
+    }
+    if (target < 0) {
+        target = 0;
+    } else if (target > 30) {
+        target = 30;
+    }
+
+    ESP_RETURN_ON_ERROR(dfplayer_set_volume((uint8_t)target), TAG, "set volume failed");
+    ESP_LOGI(TAG, "volume set to %d", target);
+    return ESP_OK;
+}
+
 esp_err_t app_control_set_wifi_json(const char *json)
 {
     cJSON *root = NULL;
@@ -688,6 +882,7 @@ esp_err_t app_control_set_wifi_json(const char *json)
     if (json == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    ESP_RETURN_ON_ERROR(app_control_require_unlocked("set_wifi"), TAG, "device locked");
 
     root = cJSON_Parse(json);
     if (root == NULL) {
@@ -741,26 +936,60 @@ esp_err_t app_control_handle_command_json(const char *json, char *response, size
 
     if (strcmp(cmd_name, "set_time") == 0) {
         ret = app_control_set_time_json(json);
+    } else if (strcmp(cmd_name, "set_time_format") == 0) {
+        ret = app_control_set_time_format_json(json);
     } else if (strcmp(cmd_name, "set_alarm") == 0) {
         ret = app_control_set_alarm_json(json);
     } else if (strcmp(cmd_name, "add_event") == 0 || strcmp(cmd_name, "set_event") == 0) {
         ret = app_control_set_event_json(json);
+    } else if (strcmp(cmd_name, "delete_event") == 0) {
+        ret = app_control_delete_event_json(json);
     } else if (strcmp(cmd_name, "clear_events") == 0) {
-        ui_events_clear();
-        ui_clock_update();
-        ret = ESP_OK;
+        ret = app_control_require_unlocked("clear_events");
+        if (ret == ESP_OK) {
+            ui_events_clear();
+            ui_clock_update();
+            ui_events_refresh_if_open();
+        }
     } else if (strcmp(cmd_name, "get_events") == 0) {
         ret = response != NULL ? app_control_get_events_json(response, response_size) : ESP_OK;
         cJSON_Delete(root);
         return ret;
     } else if (strcmp(cmd_name, "set_wifi") == 0) {
         ret = app_control_set_wifi_json(json);
+    } else if (strcmp(cmd_name, "set_volume") == 0) {
+        ret = app_control_set_volume_json(json);
     } else if (strcmp(cmd_name, "set_smoke_threshold") == 0) {
         ret = app_control_set_smoke_json(json);
     } else if (strcmp(cmd_name, "set_security") == 0) {
         ret = app_control_set_security_json(json);
     } else if (strcmp(cmd_name, "unlock") == 0) {
         ret = app_control_unlock_json(json);
+    } else if (strcmp(cmd_name, "open_menu") == 0) {
+        ret = app_control_require_unlocked("open_menu");
+        if (ret == ESP_OK) {
+            ret = ui_menu_open_remote();
+        }
+    } else if (strcmp(cmd_name, "open_weather") == 0) {
+        ret = app_control_require_unlocked("open_weather");
+        if (ret == ESP_OK) {
+            ret = ui_weather_open_remote();
+        }
+    } else if (strcmp(cmd_name, "open_smoke") == 0) {
+        ret = app_control_require_unlocked("open_smoke");
+        if (ret == ESP_OK) {
+            ret = ui_smoke_open_remote();
+        }
+    } else if (strcmp(cmd_name, "open_events") == 0) {
+        ret = app_control_require_unlocked("open_events");
+        if (ret == ESP_OK) {
+            ret = ui_events_open_remote();
+        }
+    } else if (strcmp(cmd_name, "go_home") == 0 || strcmp(cmd_name, "open_home") == 0) {
+        ret = app_control_require_unlocked("go_home");
+        if (ret == ESP_OK) {
+            ret = ui_home_open_remote();
+        }
     } else if (strcmp(cmd_name, "get_status") == 0) {
         ret = response != NULL ? app_control_get_status_json(response, response_size) : ESP_OK;
         cJSON_Delete(root);
@@ -769,6 +998,8 @@ esp_err_t app_control_handle_command_json(const char *json, char *response, size
         ret = response != NULL ? app_control_get_weather_json(response, response_size) : app_weather_fetch_now();
         cJSON_Delete(root);
         return ret;
+    } else {
+        ret = ESP_ERR_NOT_SUPPORTED;
     }
 
     cJSON_Delete(root);
@@ -951,8 +1182,11 @@ static esp_err_t app_control_events_handler(httpd_req_t *req)
             if (root != NULL) {
                 cmd = json_get_string(root, "cmd");
                 if (cmd != NULL && strcmp(cmd, "clear_events") == 0) {
-                    ui_events_clear();
-                    ui_clock_update();
+                    ret = app_control_require_unlocked("clear_events");
+                    if (ret == ESP_OK) {
+                        ui_events_clear();
+                        ui_clock_update();
+                    }
                 } else {
                     ret = app_control_set_event_json(body);
                 }

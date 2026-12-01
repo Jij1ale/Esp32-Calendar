@@ -179,6 +179,124 @@ bool ui_events_add(const ui_event_item_t *event)
     return true;
 }
 
+bool ui_events_remove(const ui_event_item_t *event)
+{
+    bool removed = false;
+
+    if (event == NULL) {
+        return false;
+    }
+
+    portENTER_CRITICAL(&s_events_lock);
+    for (uint8_t i = 0; i < s_event_count; i++) {
+        const ui_event_item_t *cur = &s_events[i];
+        if (cur->year == event->year &&
+            cur->month == event->month &&
+            cur->day == event->day &&
+            cur->hour == event->hour &&
+            cur->minute == event->minute &&
+            strcmp(cur->content, event->content) == 0) {
+            if (i + 1U < s_event_count) {
+                memmove(&s_events[i],
+                        &s_events[i + 1],
+                        sizeof(s_events[0]) * (s_event_count - i - 1U));
+            }
+            s_event_count--;
+            memset(&s_events[s_event_count], 0, sizeof(s_events[0]));
+            removed = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_events_lock);
+
+    return removed;
+}
+
+static bool content_fuzzy_match(const char *stored, const char *needle)
+{
+    if (stored == NULL || needle == NULL || needle[0] == '\0') {
+        return false;
+    }
+    /* Bidirectional fuzzy: "开会" matches "明天开会" and vice versa. */
+    return (strcmp(stored, needle) == 0) ||
+           (strstr(stored, needle) != NULL) ||
+           (strstr(needle, stored) != NULL);
+}
+
+bool ui_events_remove_matching(const char *content, int year, int month, int day, int hour, int minute)
+{
+    bool removed = false;
+
+    if (content == NULL || content[0] == '\0') {
+        return false;
+    }
+
+    portENTER_CRITICAL(&s_events_lock);
+    for (uint8_t i = 0; i < s_event_count; i++) {
+        const ui_event_item_t *cur = &s_events[i];
+        if (!content_fuzzy_match(cur->content, content)) {
+            continue;
+        }
+        if (year >= 0 && cur->year != (uint16_t)year) {
+            continue;
+        }
+        if (month >= 0 && cur->month != (uint8_t)month) {
+            continue;
+        }
+        if (day >= 0 && cur->day != (uint8_t)day) {
+            continue;
+        }
+        if (hour >= 0 && cur->hour != (uint8_t)hour) {
+            continue;
+        }
+        if (minute >= 0 && cur->minute != (uint8_t)minute) {
+            continue;
+        }
+
+        if (i + 1U < s_event_count) {
+            memmove(&s_events[i],
+                    &s_events[i + 1],
+                    sizeof(s_events[0]) * (s_event_count - i - 1U));
+        }
+        s_event_count--;
+        memset(&s_events[s_event_count], 0, sizeof(s_events[0]));
+        removed = true;
+        break;
+    }
+    portEXIT_CRITICAL(&s_events_lock);
+
+    return removed;
+}
+
+int ui_events_remove_all_matching(const char *content)
+{
+    int removed = 0;
+
+    if (content == NULL || content[0] == '\0') {
+        return 0;
+    }
+
+    portENTER_CRITICAL(&s_events_lock);
+    for (uint8_t i = 0; i < s_event_count; ) {
+        if (!content_fuzzy_match(s_events[i].content, content)) {
+            i++;
+            continue;
+        }
+        if (i + 1U < s_event_count) {
+            memmove(&s_events[i],
+                    &s_events[i + 1],
+                    sizeof(s_events[0]) * (s_event_count - i - 1U));
+        }
+        s_event_count--;
+        memset(&s_events[s_event_count], 0, sizeof(s_events[0]));
+        removed++;
+        /* stay on same index — next item shifted down */
+    }
+    portEXIT_CRITICAL(&s_events_lock);
+
+    return removed;
+}
+
 void ui_events_clear(void)
 {
     portENTER_CRITICAL(&s_events_lock);

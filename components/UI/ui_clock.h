@@ -61,6 +61,8 @@ void ui_clock_get_data(ui_clock_data_t *data);
 void ui_clock_set_time(uint8_t hour, uint8_t minute, uint8_t second);
 void ui_clock_update(void);
 bool ui_clock_is_active(void);
+/** Stop clock timer / mark inactive before switching to another page (LVGL thread). */
+void ui_clock_leave_for_page(void);
 
 #ifdef __cplusplus
 }

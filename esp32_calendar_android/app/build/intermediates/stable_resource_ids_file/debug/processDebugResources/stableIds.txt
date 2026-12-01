@@ -1,2 +1,0 @@
-com.example.esp32calendar:style/AppTheme = 0x7f020000
-com.example.esp32calendar:string/app_name = 0x7f010000
